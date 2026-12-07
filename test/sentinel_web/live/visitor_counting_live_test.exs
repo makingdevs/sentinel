@@ -59,14 +59,20 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     {:ok, view, _} = live(conn, "/visitors?mode=range")
     assert has_element?(view, "#visitor-mode-range[aria-current=page]")
     refute has_element?(view, "#visitor-mode-daily[aria-current]")
+    assert has_element?(view, "#visitor-mode-range.bg-teal-300.text-slate-950")
+    refute has_element?(view, "#visitor-mode-daily.bg-teal-300")
 
     view |> element("#visitor-mode-daily") |> render_click()
     assert has_element?(view, "#visitor-mode-daily[aria-current=page]")
     refute has_element?(view, "#visitor-mode-range[aria-current]")
+    assert has_element?(view, "#visitor-mode-daily.bg-teal-300.text-slate-950")
+    refute has_element?(view, "#visitor-mode-range.bg-teal-300")
 
     view |> element("#visitor-mode-range") |> render_click()
     assert has_element?(view, "#visitor-mode-range[aria-current=page]")
     refute has_element?(view, "#visitor-mode-daily[aria-current]")
+    assert has_element?(view, "#visitor-mode-range.bg-teal-300.text-slate-950")
+    refute has_element?(view, "#visitor-mode-daily.bg-teal-300")
   end
 
   test "filters and totals come from DB, page changes bound the stream", %{conn: conn} do
@@ -94,6 +100,37 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     view |> element("#passage-link-#{exit.id}") |> render_click()
     render_async(view)
     assert has_element?(view, "#passage-detail")
+  end
+
+  test "direct event links close with URL context and pending loads cannot reopen them", %{
+    conn: conn
+  } do
+    saved = event("entry", "division-1", 1)
+    query = "mode=range&camera_id=division-1&direction=entry&bin=12&page=1&group_page=1"
+    {:ok, view, _} = live(conn, "/visitors/events/#{saved.id}?#{query}")
+    render_async(view)
+    assert has_element?(view, "dialog#event-viewer")
+
+    assert has_element?(
+             view,
+             "#visitor-close-detail[href*='mode=range'][href*='bin=12'][href*='camera_id=division-1']"
+           )
+
+    view |> element("#visitor-close-detail") |> render_click()
+    refute has_element?(view, "#event-viewer")
+    render_async(view)
+    refute has_element?(view, "#passage-detail")
+    render_patch(view, "/visitors/events/#{saved.id}?#{query}")
+    render_patch(view, "/visitors?#{query}")
+    render_async(view)
+    refute has_element?(view, "#event-viewer")
+  end
+
+  test "missing event retains an accessible close control", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/visitors/events/999999999?mode=range")
+    render_async(view)
+    assert has_element?(view, "#event-unavailable")
+    assert has_element?(view, "#event-viewer-close[aria-label=Cerrar]")
   end
 
   test "PubSub re-queries current filters, invalid dates preserve results", %{conn: conn} do

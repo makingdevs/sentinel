@@ -114,7 +114,7 @@ defmodule Sentinel.MixProject do
         "compile --warnings-as-errors",
         "deps.unlock --unused",
         "format",
-        "cmd node --test assets/js/hooks/hls_player.test.mjs assets/js/hooks/counting_line.test.mjs",
+        "cmd node --test assets/js/hooks/hls_player.test.mjs assets/js/hooks/counting_line.test.mjs assets/js/hooks/modal.test.mjs",
         "test"
       ]
     ]

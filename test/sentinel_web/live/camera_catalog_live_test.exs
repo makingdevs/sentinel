@@ -37,11 +37,22 @@ defmodule SentinelWeb.CameraCatalogLiveTest do
     )
 
     {:ok, view, html} = live(conn, ~p"/cameras/catalog")
-    assert has_element?(view, "#camera-catalog-form")
+    refute has_element?(view, "#camera-catalog-form")
+    view |> element("#edit-camera-division-1") |> render_click()
     assert has_element?(view, "#camera-catalog-form input[type=password]")
     assert html =~ "Principal configurada"
     refute html =~ "secret"
     refute html =~ "example.test"
+
+    view
+    |> form("#camera-catalog-form", camera: %{label: "Entrada actualizada"})
+    |> render_submit()
+
+    refute has_element?(view, "#camera-editor")
+    assert Repo.get!(Camera, camera.id).branch == "División"
+
+    assert Repo.get_by!(CameraSource, camera_id: camera.id).url ==
+             "rtsp://user:secret@example.test/main"
 
     remote_conn = %{conn | remote_ip: {203, 0, 113, 5}}
     assert %{status: 403} = get(remote_conn, ~p"/cameras/catalog")
@@ -49,6 +60,8 @@ defmodule SentinelWeb.CameraCatalogLiveTest do
 
   test "catalog creates, edits, archives and restores a channel", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/cameras/catalog")
+
+    view |> element("#new-camera") |> render_click()
 
     view
     |> form("#camera-catalog-form",
@@ -63,7 +76,7 @@ defmodule SentinelWeb.CameraCatalogLiveTest do
     |> form("#camera-catalog-form", camera: %{label: "Entrada", color: "rose"})
     |> render_submit()
 
-    assert has_element?(view, "#camera-catalog-form")
+    refute has_element?(view, "#camera-catalog-form")
     assert Repo.get!(Camera, "division-1").label == "Entrada"
     assert has_element?(view, "#catalog-camera-division-1 [style*='#fb7185']")
 
@@ -99,6 +112,32 @@ defmodule SentinelWeb.CameraCatalogLiveTest do
     |> render_submit()
 
     assert %{branch: "La Virgen", label: "Entrada norte"} = Repo.get!(Camera, "lavirgen-1")
+  end
+
+  test "cancel discards a new channel and invalid saves keep the editor open", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/cameras/catalog")
+    refute has_element?(view, "#camera-editor")
+    view |> element("#new-camera") |> render_click()
+    assert has_element?(view, "dialog#camera-editor[aria-labelledby=camera-catalog-heading]")
+
+    view
+    |> form("#camera-catalog-form",
+      camera: %{id: "unsaved", branch: "Sucursal", label: "Borrador"}
+    )
+    |> render_change()
+
+    view |> element("#cancel-camera") |> render_click()
+    refute has_element?(view, "#camera-catalog-form")
+    refute Repo.get(Camera, "unsaved")
+    view |> element("#new-camera") |> render_click()
+    refute has_element?(view, "#camera-catalog-form input[value=Borrador]")
+
+    view
+    |> form("#camera-catalog-form", camera: %{id: "", branch: "", label: ""})
+    |> render_submit()
+
+    assert has_element?(view, "#camera-editor #camera-catalog-form")
+    assert has_element?(view, "#camera-catalog-form p", "can't be blank")
   end
 
   test "catalog shows persisted latest capture per channel", %{conn: conn} do

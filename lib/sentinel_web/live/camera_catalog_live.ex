@@ -15,6 +15,7 @@ defmodule SentinelWeb.CameraCatalogLive do
      |> assign(:colors, Camera.colors())
      |> assign(:form, camera_form(%Camera{}))
      |> assign(:editing_id, nil)
+     |> assign(:editor_open?, false)
      |> refresh()}
   end
 
@@ -46,13 +47,18 @@ defmodule SentinelWeb.CameraCatalogLive do
 
     {:noreply,
      assign(socket,
+       editor_open?: true,
        editing_id: id,
        form: camera_form(camera)
      )}
   end
 
   def handle_event("new", _params, socket) do
-    {:noreply, assign(socket, editing_id: nil, form: camera_form(%Camera{}))}
+    {:noreply, assign(socket, editor_open?: true, editing_id: nil, form: camera_form(%Camera{}))}
+  end
+
+  def handle_event("close_editor", _params, socket) do
+    {:noreply, assign(socket, editor_open?: false, editing_id: nil, form: camera_form(%Camera{}))}
   end
 
   def handle_event("validate", %{"camera" => attrs}, socket) do
@@ -67,6 +73,11 @@ defmodule SentinelWeb.CameraCatalogLive do
   end
 
   def handle_event("save", %{"camera" => attrs}, socket) do
+    attrs =
+      if socket.assigns.editing_id,
+        do: Map.put(attrs, "id", socket.assigns.editing_id),
+        else: attrs
+
     sources = %{
       "principal" => Map.get(attrs, "principal"),
       "secundaria" => Map.get(attrs, "secundaria")
@@ -78,12 +89,14 @@ defmodule SentinelWeb.CameraCatalogLive do
          socket
          |> assign(
            cameras: Monitoring.admin_cameras(),
+           editor_open?: false,
            editing_id: nil,
            form: camera_form(%Camera{})
          )
          |> put_flash(:info, "Canal guardado.")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
+        changeset = %{changeset | params: Map.merge(changeset.params || %{}, sources)}
         {:noreply, assign(socket, :form, to_form(changeset, as: :camera))}
 
       {:error, _reason} ->
@@ -102,18 +115,6 @@ defmodule SentinelWeb.CameraCatalogLive do
     case Monitoring.restore_camera(id) do
       {:ok, _} -> {:noreply, assign(socket, :cameras, Monitoring.admin_cameras())}
       _ -> {:noreply, put_flash(socket, :error, "No se pudo restaurar el canal.")}
-    end
-  end
-
-  defp editor_title(nil), do: "Nuevo canal"
-  defp editor_title(_id), do: "Editar canal"
-  defp last_capture_text(nil), do: "Sin captura persistida"
-  defp last_capture_text(time), do: Sentinel.LocalTime.format(time) <> " CST"
-
-  defp source_text(sources, quality) do
-    case quality in sources do
-      true -> "configurada"
-      false -> "ausente"
     end
   end
 

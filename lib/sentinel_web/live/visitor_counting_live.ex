@@ -34,6 +34,8 @@ defmodule SentinelWeb.VisitorCountingLive do
        totals: %{entry: 0, exit: 0},
        event: nil,
        event_id: nil,
+       preserve_history?: false,
+       history_loaded?: false,
        url_params: %{},
        peak: 1,
        bins: [],
@@ -59,12 +61,17 @@ defmodule SentinelWeb.VisitorCountingLive do
         socket =
           socket
           |> assign(
+            preserve_history?:
+              socket.assigns.history_loaded? and
+                socket.assigns.url_params == Map.take(params, @state_keys) and
+                socket.assigns.event_id != safe_event_id(params["event_id"]),
             filters: filters,
             form: to_form(changeset, as: :filters),
             url_params: Map.take(params, @state_keys),
             selection_notice?:
               socket.assigns.selection_notice? and
                 socket.assigns.url_params == Map.take(params, @state_keys),
+            event: nil,
             event_id: safe_event_id(params["event_id"]),
             page: page(params["page"]),
             group_page: page(params["group_page"])
@@ -363,6 +370,7 @@ defmodule SentinelWeb.VisitorCountingLive do
       socket
       |> assign(
         loading?: false,
+        history_loaded?: true,
         query_error?: false,
         event: data.event,
         totals: data.totals,
@@ -379,8 +387,15 @@ defmodule SentinelWeb.VisitorCountingLive do
         selection: data.selection,
         selection_notice?: data.notice? or socket.assigns.selection_notice?
       )
-      |> stream(:events, events, reset: true)
-      |> stream(:groups, activity.groups, reset: true)
+
+    socket =
+      if socket.assigns.preserve_history? do
+        assign(socket, :preserve_history?, false)
+      else
+        socket
+        |> stream(:events, events, reset: true)
+        |> stream(:groups, activity.groups, reset: true)
+      end
 
     socket =
       if data.params != socket.assigns.url_params,

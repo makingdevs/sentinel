@@ -27,6 +27,8 @@
 /* This file is for your main application CSS */
 
 :root {
+  /* Keep the content width unchanged when a dialog locks page scrolling. */
+  scrollbar-gutter: stable;
   color-scheme: dark;
   background: #020617;
   color: #f1f5f9;
@@ -42,3 +44,29 @@ a, button, input, select, textarea { transition: background-color 150ms, border-
 @media (prefers-reduced-motion: reduce) {
   a, button, input, select, textarea { transition: none; }
 }
+
+/* Native dialogs contain keyboard focus and make the background inert. */
+.sentinel-dialog {
+  margin: auto;
+  width: min(42rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid rgb(255 255 255 / .1);
+  border-radius: 1rem;
+  background: #0f172a;
+  box-shadow: 0 24px 80px #0009;
+}
+.sentinel-dialog[open] { display: flex; animation: dialog-enter 140ms ease-out; }
+.sentinel-dialog::backdrop { background: rgb(2 6 23 / .55); backdrop-filter: blur(3px); }
+.sentinel-dialog-full {
+  width: calc(100vw - 1rem);
+  height: calc(100dvh - 1rem);
+  max-height: none;
+  border: 1px solid rgb(94 234 212 / .25);
+  border-radius: 1rem;
+  background: #0f172a;
+}
+@keyframes dialog-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .sentinel-dialog[open] { animation: none; } }

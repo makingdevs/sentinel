@@ -16,6 +16,45 @@ defmodule SentinelWeb.CoreComponents do
 
   alias Phoenix.LiveView.JS
 
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :title_id, :string, default: nil
+  attr :on_cancel, JS, required: true
+  attr :fullscreen, :boolean, default: false
+  attr :backdrop_close, :boolean, default: false
+  slot :inner_block, required: true
+
+  def modal(assigns) do
+    ~H"""
+    <dialog
+      id={@id}
+      phx-hook="Modal"
+      aria-labelledby={@title_id || "#{@id}-title"}
+      data-backdrop-close={to_string(@backdrop_close)}
+      data-cancel={@on_cancel}
+      class={["sentinel-dialog text-slate-100", @fullscreen && "sentinel-dialog-full"]}
+    >
+      <div class="flex min-h-0 flex-1 flex-col">
+        <header class="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-5 py-4">
+          <h2 id={@title_id || "#{@id}-title"} tabindex="-1" data-modal-focus class="font-semibold">
+            {@title}
+          </h2>
+          <button
+            id={"#{@id}-close"}
+            type="button"
+            phx-click={@on_cancel}
+            aria-label="Cerrar"
+            class="rounded-lg p-2 transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-teal-300"
+          >
+            <.icon name="hero-x-mark" class="size-5" />
+          </button>
+        </header>
+        {render_slot(@inner_block)}
+      </div>
+    </dialog>
+    """
+  end
+
   attr :color, :string, default: nil
   slot :inner_block, required: true
 
