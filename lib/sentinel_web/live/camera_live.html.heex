@@ -115,7 +115,7 @@
             <.icon name="hero-x-mark" class="size-5" />
           </button>
         </div>
-        <div class="relative">
+        <div class="camera-stage relative">
           <div
             id={"player-#{camera.id}-#{camera.quality}-#{camera.generation}"}
             phx-hook="HlsPlayer"
@@ -146,6 +146,19 @@
             >
               Conectando con la cámara…
             </p>
+          </div>
+          <div
+            :if={camera.zones_open? && camera.zones_editor && !camera.zones_loading}
+            id={"zones-overlay-#{camera.id}-#{camera.quality}-#{camera.generation}"}
+            phx-hook="DetectionZones"
+            phx-update="ignore"
+            data-camera-id={camera.id}
+            data-video-id={"video-#{camera.id}-#{camera.quality}-#{camera.generation}"}
+            data-areas={Jason.encode!(ZoneEditor.overlay(camera.zones_editor))}
+            data-selected={camera.zones_editor.selected}
+            class="pointer-events-none absolute inset-0"
+            aria-label="Editor de áreas de detección"
+          >
           </div>
           <div
             :if={camera.counting_form}
@@ -225,6 +238,14 @@
             phx-value-id={camera.id}
             class="rounded-lg px-3 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"
           >Configurar conteo de cruces</button>
+          <button
+            id={"configure-zones-#{camera.id}"}
+            type="button"
+            phx-click="configure-zones"
+            phx-value-id={camera.id}
+            class="rounded-lg px-3 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"
+          >Configurar áreas</button>
+          <SentinelWeb.DetectionZonesComponent.panel :if={camera.zones_open?} camera={camera} />
           <.form
             :if={camera.counting_form}
             for={camera.counting_form}

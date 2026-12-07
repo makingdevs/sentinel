@@ -26,6 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/sentinel"
 import topbar from "../vendor/topbar"
 import Hls from "hls.js"
 import {createHlsPlayer} from "./hooks/hls_player.mjs"
+import {DetectionZones} from "./hooks/detection_zones.mjs"
 import {CountingLine} from "./hooks/counting_line.mjs"
 
 import {Modal, SnapshotImage} from "./hooks/modal.mjs"
@@ -34,7 +35,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, Modal, SnapshotImage, HlsPlayer: createHlsPlayer(Hls), CountingLine},
+  hooks: {...colocatedHooks, Modal, SnapshotImage, HlsPlayer: createHlsPlayer(Hls), CountingLine, DetectionZones},
 })
 
 // Show progress bar on live navigation and form submits

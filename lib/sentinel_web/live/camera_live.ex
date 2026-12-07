@@ -1,6 +1,8 @@
 defmodule SentinelWeb.CameraLive do
   use SentinelWeb, :live_view
 
+  alias Sentinel.DetectionZones
+  alias SentinelWeb.DetectionZoneEditor, as: ZoneEditor
   alias Sentinel.Monitoring
   alias SentinelWeb.CountingStatusComponent
 
@@ -43,9 +45,15 @@ defmodule SentinelWeb.CameraLive do
               generation: 0,
               url: url,
               engine: "off",
+              zones_editor: nil,
+              zones_open?: false,
+              zones_loading: nil,
               counting_form: nil,
               counting_rule: nil
             })
+
+          if socket.assigns.visitor_access? and connected?(socket),
+            do: DetectionZones.subscribe(id)
 
           {:noreply,
            socket
@@ -111,7 +119,7 @@ defmodule SentinelWeb.CameraLive do
       ) do
     with {:ok, card} <- Map.fetch(socket.assigns.selected, id) do
       changeset = Sentinel.VisitorCounting.change_rule(id)
-      {:noreply, put_counting_form(socket, card, changeset)}
+      {:noreply, put_counting_form(socket, %{card | zones_open?: false}, changeset)}
     else
       _ -> {:noreply, camera_error(socket)}
     end
@@ -177,6 +185,139 @@ defmodule SentinelWeb.CameraLive do
     end
   end
 
+  def handle_event(
+        "configure-zones",
+        %{"id" => id},
+        %{assigns: %{visitor_access?: true}} = socket
+      ) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, %{zones_editor: nil} = card} ->
+        load_zones(socket, card)
+
+      {:ok, card} ->
+        {:noreply,
+         put_card(socket, %{card | zones_open?: true, counting_form: nil, counting_rule: nil})}
+
+      _ ->
+        {:noreply, camera_error(socket)}
+    end
+  end
+
+  def handle_event("reload-zones", %{"id" => id}, %{assigns: %{visitor_access?: true}} = socket) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, card} -> load_zones(socket, card)
+      _ -> {:noreply, camera_error(socket)}
+    end
+  end
+
+  def handle_event("close-zones", %{"id" => id}, %{assigns: %{visitor_access?: true}} = socket) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, card} ->
+        {:noreply,
+         put_card(socket, %{card | zones_editor: nil, zones_open?: false, zones_loading: nil})}
+
+      _ ->
+        {:noreply, camera_error(socket)}
+    end
+  end
+
+  def handle_event("add-zone", %{"id" => id}, %{assigns: %{visitor_access?: true}} = socket),
+    do: edit_zones(socket, id, &ZoneEditor.add/1)
+
+  def handle_event(
+        "select-zone",
+        %{"id" => id, "key" => key},
+        %{assigns: %{visitor_access?: true}} = socket
+      ),
+      do: edit_zone(socket, id, key, fn editor -> %{editor | selected: key} end)
+
+  def handle_event(
+        "delete-zone",
+        %{"id" => id, "key" => key},
+        %{assigns: %{visitor_access?: true}} = socket
+      ),
+      do: edit_zone(socket, id, key, &ZoneEditor.delete(&1, key))
+
+  def handle_event(
+        "validate-zone",
+        %{"id" => id, "key" => key, "zone" => attrs},
+        %{assigns: %{visitor_access?: true}} = socket
+      )
+      when is_map(attrs), do: edit_zone(socket, id, key, &ZoneEditor.update(&1, key, attrs))
+
+  def handle_event(
+        "zone-geometry",
+        %{"id" => id, "key" => key, "vertices" => points},
+        %{assigns: %{visitor_access?: true}} = socket
+      )
+      when is_list(points) and length(points) <= 12,
+      do: edit_zone(socket, id, key, &ZoneEditor.update(&1, key, %{"vertices" => points}))
+
+  def handle_event(
+        "zone-add-point",
+        %{"id" => id, "key" => key},
+        %{assigns: %{visitor_access?: true}} = socket
+      ) do
+    edit_zone(socket, id, key, fn editor ->
+      item = Enum.find(editor.entries, &(&1.key == key))
+      points = item.params["vertices"]
+
+      if length(points) < 12 do
+        ZoneEditor.update(editor, key, %{"vertices" => points ++ [%{"x" => 0.5, "y" => 0.5}]})
+      else
+        editor
+      end
+    end)
+  end
+
+  def handle_event(
+        "zone-undo",
+        %{"id" => id, "key" => key},
+        %{assigns: %{visitor_access?: true}} = socket
+      ) do
+    edit_zone(socket, id, key, fn editor ->
+      item = Enum.find(editor.entries, &(&1.key == key))
+      ZoneEditor.update(editor, key, %{"vertices" => Enum.drop(item.params["vertices"], -1)})
+    end)
+  end
+
+  def handle_event("save-zones", %{"id" => id}, %{assigns: %{visitor_access?: true}} = socket) do
+    with {:ok, %{zones_open?: true, zones_editor: editor} = card} when not is_nil(editor) <-
+           Map.fetch(socket.assigns.selected, id) do
+      case DetectionZones.save_zone_set(id, editor.base, ZoneEditor.attrs(editor)) do
+        {:ok, saved} ->
+          editor = %{
+            ZoneEditor.new(saved)
+            | message:
+                "Guardado · revisión #{saved.revision}. Los segmentos anteriores conservan la configuración previa."
+          }
+
+          {:noreply, put_card(socket, %{card | zones_editor: editor})}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          conflict? = Keyword.has_key?(changeset.errors, :revision)
+
+          editor = %{
+            editor
+            | conflict?: conflict?,
+              message:
+                if(conflict?,
+                  do:
+                    "Otra persona guardó cambios. Tu borrador se conserva; recarga para continuar.",
+                  else: "Revisa los campos y dibuja polígonos válidos antes de guardar."
+                )
+          }
+
+          {:noreply, put_card(socket, %{card | zones_editor: editor})}
+
+        {:error, _} ->
+          {:noreply, camera_error(socket)}
+      end
+    else
+      _ -> {:noreply, camera_error(socket)}
+    end
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, camera_error(socket)}
 
   @impl true
@@ -208,6 +349,24 @@ defmodule SentinelWeb.CameraLive do
     {:noreply, socket}
   end
 
+  def handle_info({:zones_changed, id, revision}, socket) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, %{zones_editor: editor} = card}
+      when not is_nil(editor) and revision > editor.base.revision ->
+        editor = %{
+          editor
+          | conflict?: true,
+            message:
+              "La configuración compartida cambió. Tu borrador se conserva; recarga antes de guardar."
+        }
+
+        {:noreply, put_card(socket, %{card | zones_editor: editor})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_info({:camera_changed, _id}, socket) do
     options = Monitoring.camera_options()
 
@@ -225,6 +384,64 @@ defmodule SentinelWeb.CameraLive do
       Enum.reduce(selected, socket, fn {_id, card}, acc -> stream_insert(acc, :cameras, card) end)
 
     {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async({:zones, id, token}, {:ok, base}, socket) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, %{zones_loading: ^token} = card} ->
+        {:noreply,
+         put_card(socket, %{card | zones_editor: ZoneEditor.new(base), zones_loading: nil})}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_async({:zones, id, token}, {:exit, _}, socket) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, %{zones_loading: ^token} = card} ->
+        {:noreply,
+         socket
+         |> put_card(%{card | zones_loading: nil})
+         |> put_flash(:error, "No se pudieron cargar las áreas. Reintenta.")}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  defp load_zones(socket, card) do
+    id = card.id
+    token = Ecto.UUID.generate()
+
+    {:noreply,
+     socket
+     |> put_card(%{
+       card
+       | zones_loading: token,
+         zones_open?: true,
+         counting_form: nil,
+         counting_rule: nil
+     })
+     |> start_async({:zones, id, token}, fn -> DetectionZones.get_zone_set(id) end)}
+  end
+
+  defp edit_zones(socket, id, fun) do
+    case Map.fetch(socket.assigns.selected, id) do
+      {:ok, %{zones_open?: true, zones_loading: nil, zones_editor: editor} = card}
+      when not is_nil(editor) ->
+        {:noreply, put_card(socket, %{card | zones_editor: fun.(editor)})}
+
+      _ ->
+        {:noreply, camera_error(socket)}
+    end
+  end
+
+  defp edit_zone(socket, id, key, fun) do
+    edit_zones(socket, id, fn editor ->
+      if Enum.any?(editor.entries, &(&1.key == key)), do: fun.(editor), else: editor
+    end)
   end
 
   defp subscribe(false, _visitor_access?), do: :ok
