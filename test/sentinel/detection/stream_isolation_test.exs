@@ -74,4 +74,41 @@ defmodule Sentinel.Detection.StreamIsolationTest do
     assert {:error, :unknown_engine} =
              Monitoring.media_file("division-1", "secundaria", "index.m3u8", "invalid")
   end
+
+  test "zone updates keep shared pipeline identity and discard obsolete notifications" do
+    alias Sentinel.DetectionZones
+    base = DetectionZones.get_zone_set("division-1")
+
+    zone = %{
+      "name" => "Acceso",
+      "classes" => [0],
+      "confidence" => 0.5,
+      "enabled" => true,
+      "vertices" => [%{"x" => 0, "y" => 0}, %{"x" => 1, "y" => 0}, %{"x" => 0, "y" => 1}]
+    }
+
+    {:ok, saved} = DetectionZones.save_zone_set("division-1", base, %{"zones" => [zone]})
+
+    assert {:error, :warming_up} =
+             Monitoring.media_file("division-1", "secundaria", "index.m3u8", "python")
+
+    assert_receive {:media_started, pipeline, options}, 1000
+    assert options.zones.revision == saved.revision
+    assert length(options.zones.zones) == 1
+    {:ok, empty} = DetectionZones.save_zone_set("division-1", saved, %{"zones" => []})
+    assert_receive {:media_zones, ^pipeline, snapshot}, 1000
+    assert snapshot.revision == empty.revision
+    assert snapshot.zones == []
+    send(options.owner, {:zones_changed, "division-1", saved.revision})
+    _ = :sys.get_state(options.owner)
+    refute_received {:media_zones, _, _}
+    assert :sys.get_state(options.owner).pipeline == pipeline
+    send(options.owner, {:pipeline_ready, pipeline})
+    GenServer.stop(pipeline, :normal)
+    assert_receive {:media_started, replacement, reconnected}, 4000
+    assert replacement != pipeline
+    assert reconnected.generation != options.generation
+    assert reconnected.zones.revision == empty.revision
+    assert reconnected.zones.zones == []
+  end
 end

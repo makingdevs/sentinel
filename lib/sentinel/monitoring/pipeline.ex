@@ -69,6 +69,15 @@ defmodule Sentinel.Monitoring.Pipeline do
   def handle_child_notification(_notification, _child, _ctx, state), do: {[], state}
 
   @impl true
+  def handle_info({:zones_changed, zones}, ctx, state) do
+    actions =
+      if Map.has_key?(ctx.children, :detector),
+        do: [notify_child: {:detector, {:zones_changed, zones}}],
+        else: []
+
+    {actions, Map.put(state, :zones, zones)}
+  end
+
   def handle_info(:retry_detector, _ctx, state) do
     case Map.get(state, :engine, "off") do
       "off" -> {[], state}
@@ -112,6 +121,7 @@ defmodule Sentinel.Monitoring.Pipeline do
         })
         |> via_in(:input, auto_demand_size: 1)
         |> child(:detector, %Sentinel.Detection.Filter{
+          zones: Map.get(state, :zones),
           engine: state.engine,
           generation: state.generation
         })

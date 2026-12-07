@@ -9,7 +9,8 @@ defmodule Sentinel.Detection.Filter do
   def_options(
     engine: [spec: String.t()],
     generation: [spec: String.t()],
-    counting_rule: [spec: term(), default: nil]
+    counting_rule: [spec: term(), default: nil],
+    zones: [spec: term(), default: nil]
   )
 
   @impl true
@@ -17,6 +18,10 @@ defmodule Sentinel.Detection.Filter do
     {[],
      %{
        engine: opts.engine,
+       zones: opts.zones,
+       zone_results: [],
+       observation_epoch: 0,
+       inflight_epoch: nil,
        counting_rule: opts.counting_rule,
        tracker: Sentinel.VisitorCounting.Tracker.new(),
        tracking_session: Ecto.UUID.generate(),
@@ -68,6 +73,8 @@ defmodule Sentinel.Detection.Filter do
      %{
        state
        | format: format,
+         zone_results: [],
+         observation_epoch: state.observation_epoch + 1,
          objects: [],
          result_at: nil,
          result_pts: nil,
@@ -93,12 +100,43 @@ defmodule Sentinel.Detection.Filter do
       %{engine: state.engine, generation: state.generation}
     )
 
-    buffer = %{buffer | metadata: Map.put(buffer.metadata, :detected_objects, objects)}
+    zone_results = if fresh?, do: state.zone_results, else: unavailable_zones(state.zones)
+
+    metadata =
+      buffer.metadata
+      |> Map.put(:detected_objects, objects)
+      |> Map.put(:detection_zones, %{
+        revision: zone_revision(state.zones),
+        generation: state.generation,
+        areas: zone_results
+      })
+
+    buffer = %{buffer | metadata: metadata}
     status = state |> frame_status(now, max_age) |> recover_status(fresh?)
 
     {status_actions(state.status, status) ++ [buffer: {:output, buffer}],
      %{state | status: status}}
   end
+
+  defp zone_revision(nil), do: 0
+  defp zone_revision(set), do: set.revision
+  defp unavailable_zones(nil), do: []
+  defp unavailable_zones(set), do: Sentinel.DetectionZones.Evaluator.unavailable(set.zones)
+  defp evaluate_zones(%{zones: nil}, _objects), do: []
+
+  defp evaluate_zones(state, objects),
+    do:
+      Sentinel.DetectionZones.Evaluator.evaluate(
+        state.zones.zones,
+        objects,
+        state.format.width,
+        state.format.height
+      )
+
+  defp valid_observation?(%{inflight_format: {w, h}, format: %{width: w, height: h}} = state),
+    do: state.inflight_epoch == nil or state.inflight_epoch == state.observation_epoch
+
+  defp valid_observation?(_), do: false
 
   defp build_frame(buffer, state, now) do
     %{
@@ -175,7 +213,9 @@ defmodule Sentinel.Detection.Filter do
       ) do
     Process.cancel_timer(state.timer)
 
-    objects = normalize_result(objects, state)
+    valid? = valid_observation?(state)
+    objects = if valid?, do: normalize_result(objects, state), else: []
+    zone_results = if valid?, do: evaluate_zones(state, objects), else: []
 
     :telemetry.execute(
       [:sentinel, :detection, :inference],
@@ -183,13 +223,14 @@ defmodule Sentinel.Detection.Filter do
       %{engine: state.engine, generation: state.generation}
     )
 
-    {crossing_actions, state} = count_result(objects, state)
+    {crossing_actions, state} = if valid?, do: count_result(objects, state), else: {[], state}
 
     state = %{
       state
       | objects: objects,
-        result_at: captured,
-        result_pts: pts,
+        zone_results: zone_results,
+        result_at: if(valid?, do: captured),
+        result_pts: if(valid?, do: pts),
         busy: nil,
         inflight_frame: nil,
         timer: nil,
@@ -199,6 +240,28 @@ defmodule Sentinel.Detection.Filter do
     state = resume_pending(state)
 
     {crossing_actions, state}
+  end
+
+  def handle_info(
+        {:detector_result, worker, id, _pts, _captured, {:error, _reason}, _elapsed},
+        _ctx,
+        %{worker: worker, busy: id} = state
+      ) do
+    cancel_timer(state.timer)
+
+    {[notify_parent: {:detection_status, :error}],
+     %{
+       state
+       | objects: [],
+         zone_results: [],
+         result_at: nil,
+         result_pts: nil,
+         pending: nil,
+         busy: nil,
+         timer: nil,
+         ready?: false,
+         status: :error
+     }}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, _ctx, %{monitor: ref} = state) do
@@ -214,6 +277,9 @@ defmodule Sentinel.Detection.Filter do
         busy: nil,
         pending: nil,
         objects: [],
+        zone_results: [],
+        result_at: nil,
+        result_pts: nil,
         timer: nil
     }
 
@@ -236,6 +302,24 @@ defmodule Sentinel.Detection.Filter do
   def handle_info(_old_result, _ctx, state), do: {[], state}
 
   @impl true
+  def handle_parent_notification({:zones_changed, zones}, _ctx, state) do
+    if zone_revision(zones) > zone_revision(state.zones) do
+      {[],
+       %{
+         state
+         | zones: zones,
+           objects: [],
+           zone_results: [],
+           result_at: nil,
+           result_pts: nil,
+           pending: nil,
+           observation_epoch: state.observation_epoch + 1
+       }}
+    else
+      {[], state}
+    end
+  end
+
   def handle_parent_notification(:retry_detector, ctx, %{worker: nil} = state),
     do: handle_setup(ctx, %{state | retry_count: 0})
 
@@ -258,6 +342,9 @@ defmodule Sentinel.Detection.Filter do
          busy: nil,
          pending: nil,
          objects: [],
+         zone_results: [],
+         result_at: nil,
+         result_pts: nil,
          inflight_frame: nil,
          tracker: Sentinel.VisitorCounting.Tracker.new(),
          tracking_session: Ecto.UUID.generate()
@@ -282,6 +369,7 @@ defmodule Sentinel.Detection.Filter do
       | busy: frame.frame_id,
         inflight_frame: counting_frame(state.counting_rule, frame),
         inflight_format: {frame.width, frame.height},
+        inflight_epoch: state.observation_epoch,
         last_started: System.monotonic_time(:millisecond),
         timer: timer
     }

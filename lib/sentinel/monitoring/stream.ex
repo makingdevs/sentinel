@@ -42,6 +42,8 @@ defmodule Sentinel.Monitoring.Stream do
       ])
 
     state = %{
+      camera_id: id,
+      zones: nil,
       directory: directory,
       engine: engine,
       detection_status: initial_detection_status(engine),
@@ -60,6 +62,7 @@ defmodule Sentinel.Monitoring.Stream do
       error: :warming_up
     }
 
+    if engine != "off", do: Sentinel.DetectionZones.subscribe(id)
     Process.send_after(self(), :check_idle, check_interval(state))
     {:ok, state, {:continue, :connect}}
   end
@@ -88,6 +91,16 @@ defmodule Sentinel.Monitoring.Stream do
   end
 
   @impl true
+  def handle_info({:zones_changed, id, revision}, %{camera_id: id} = state) do
+    if state.zones == nil or revision > state.zones.revision do
+      zones = Sentinel.DetectionZones.snapshot(id)
+      if state.pipeline, do: send(state.pipeline, {:zones_changed, zones})
+      {:noreply, %{state | zones: zones}}
+    else
+      {:noreply, state}
+    end
+  end
+
   def handle_info({:pipeline_ready, pid}, %{pipeline: pid} = state) do
     {:noreply, %{state | ready?: true, error: nil}}
   end
@@ -167,7 +180,13 @@ defmodule Sentinel.Monitoring.Stream do
     File.mkdir_p!(state.directory)
     generation = Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
 
+    zones =
+      if state.engine == "off", do: nil, else: Sentinel.DetectionZones.snapshot(state.camera_id)
+
+    state = %{state | zones: zones}
+
     options = %{
+      zones: zones,
       source_url: state.source_url,
       directory: state.directory,
       owner: self(),
