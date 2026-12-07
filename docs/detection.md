@@ -84,3 +84,7 @@ Cada caso conserva `result.json`, `resources.json`, `run.log` y HLS en `tmp/dete
 Se incluye una comprobación pequeña con anotaciones manuales (`python/sanity_annotations.json`, IoU≥0.5) para una imagen con cuatro peatones, una región frontal con autos y una escena cenital. Es una prueba de plausibilidad, no una estimación de precisión general. En la escena cenital, ambos motores omitieron los nueve autos anotados: este peso nano no basta para esa perspectiva sin evaluar otro modelo o ajuste específico. No interpretar igualdad entre motores como exactitud. El preprocessing usa interpoladores distintos (OpenCV frente a libvips) y el postproceso de YOLO puede redondear coordenadas, por lo que los resultados pueden diferir ligeramente aun usando los mismos pesos.
 
 Fuentes: [notebook y evidencia del taller](../.claude/plans/personas-autos/research/evidencia.md), [Membrane YOLO demo](https://github.com/membraneframework/membrane_demo/tree/master/yolo), [YOLO Elixir](https://yolo.hexdocs.pm/readme.html). Los artefactos conservan la procedencia de Ultralytics; consultar su licencia junto con los pesos y el paquete utilizados.
+
+## Áreas de presencia
+
+Puedes configurar polígonos por cámara para presencia instantánea de personas/autos. Consulta [Áreas de detección](detection-zones.md) para uso, semántica temporal, límites y despliegue.
