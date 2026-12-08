@@ -2,7 +2,7 @@ defmodule Sentinel.AreaCaptures do
   @moduledoc "Private, indefinitely retained area episodes, independent of crossing retention."
   import Ecto.Query
   alias Sentinel.Repo
-  alias Sentinel.AreaCaptures.Episode
+  alias Sentinel.AreaCaptures.{Episode, Image}
 
   def config(key, default),
     do: Application.get_env(:sentinel, :area_captures, []) |> Keyword.get(key, default)
@@ -14,10 +14,10 @@ defmodule Sentinel.AreaCaptures do
 
     captures =
       Repo.all(
-        from e in Episode,
+        from e in subquery(image_query(%{})),
           where: e.camera_id in ^camera_ids,
           group_by: e.camera_id,
-          select: {e.camera_id, max(e.started_at)}
+          select: {e.camera_id, max(e.captured_at)}
       )
       |> Map.new()
 
@@ -101,14 +101,154 @@ defmodule Sentinel.AreaCaptures do
   def count_episodes(filters \\ %{}), do: filters |> query() |> Repo.aggregate(:count)
 
   def stats do
+    episodes =
+      Repo.one(
+        from e in Episode,
+          select: %{
+            episodes: count(e.id),
+            bytes: coalesce(sum(e.byte_size), 0),
+            open: filter(count(e.id), is_nil(e.ended_at))
+          }
+      )
+
+    extra =
+      Repo.one(
+        from i in Image, select: %{images: count(i.id), bytes: coalesce(sum(i.byte_size), 0)}
+      )
+
+    episodes
+    |> Map.update!(:bytes, &(&1 + extra.bytes))
+    |> Map.put(:images, episodes.episodes + extra.images)
+  end
+
+  @doc "Additional immutable images; internal attributes only, under the zone lock."
+  def insert_image(attrs), do: %Image{} |> Image.changeset(attrs) |> Repo.insert()
+  def image_by_key(key), do: Repo.get_by(Image, capture_key: key)
+
+  def latest_image(episode) do
     Repo.one(
+      from i in Image,
+        where: i.episode_id == ^episode.id,
+        order_by: [desc: i.captured_at, desc: i.id],
+        limit: 1
+    ) ||
+      %{counts: episode.counts, captured_at: episode.started_at}
+  end
+
+  def get_image(id) when is_binary(id) do
+    case String.split(id, "-") do
+      [episode_id] ->
+        initial_image(get_episode(episode_id))
+
+      [episode_id, image_id] ->
+        with %Episode{} = episode <- get_episode(episode_id),
+             {number, ""} when number > 0 and number <= 9_223_372_036_854_775_807 <-
+               Integer.parse(image_id),
+             %Image{} = image <- Repo.get_by(Image, id: number, episode_id: episode.id) do
+          Map.merge(
+            Map.from_struct(episode),
+            Map.take(
+              Map.from_struct(image),
+              [
+                :snapshot_key,
+                :width,
+                :height,
+                :byte_size,
+                :quality,
+                :engine,
+                :generation,
+                :counts,
+                :captured_at
+              ]
+            )
+          )
+          |> Map.merge(%{id: id, episode_id: episode.id})
+        else
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def get_image(id) when is_integer(id), do: initial_image(get_episode(id))
+  def get_image(_), do: nil
+  defp initial_image(nil), do: nil
+
+  defp initial_image(e),
+    do: e |> Map.from_struct() |> Map.merge(%{episode_id: e.id, captured_at: e.started_at})
+
+  def list_images(filters \\ %{}, page \\ 1) do
+    page = if is_integer(page), do: max(1, min(page, 10_000)), else: 1
+
+    image_query(filters)
+    |> order_by([i], desc: i.captured_at, desc: i.id)
+    |> limit(24)
+    |> offset(^((page - 1) * 24))
+    |> Repo.all()
+  end
+
+  def count_images(filters \\ %{}), do: filters |> image_query() |> Repo.aggregate(:count)
+
+  defp image_query(filters) do
+    initial =
       from e in Episode,
         select: %{
-          episodes: count(e.id),
-          bytes: coalesce(sum(e.byte_size), 0),
-          open: filter(count(e.id), is_nil(e.ended_at))
+          id: fragment("?::text", e.id),
+          episode_id: e.id,
+          captured_at: e.started_at,
+          camera_id: e.camera_id,
+          zone_id: e.zone_id,
+          zone_name: e.zone_name,
+          zone_revision: e.zone_revision,
+          started_at: e.started_at,
+          last_seen_at: e.last_seen_at,
+          ended_at: e.ended_at,
+          snapshot_key: e.snapshot_key,
+          width: e.width,
+          height: e.height,
+          byte_size: e.byte_size,
+          quality: e.quality,
+          engine: e.engine,
+          generation: e.generation,
+          counts: e.counts
         }
-    )
+
+    additional =
+      from i in Image,
+        join: e in Episode,
+        on: e.id == i.episode_id,
+        select: %{
+          id: fragment("?::text || '-' || ?::text", e.id, i.id),
+          episode_id: e.id,
+          captured_at: i.captured_at,
+          camera_id: e.camera_id,
+          zone_id: e.zone_id,
+          zone_name: e.zone_name,
+          zone_revision: e.zone_revision,
+          started_at: e.started_at,
+          last_seen_at: e.last_seen_at,
+          ended_at: e.ended_at,
+          snapshot_key: i.snapshot_key,
+          width: i.width,
+          height: i.height,
+          byte_size: i.byte_size,
+          quality: i.quality,
+          engine: i.engine,
+          generation: i.generation,
+          counts: i.counts
+        }
+
+    combined = union_all(initial, ^additional)
+
+    Enum.reduce(filters, from(i in subquery(combined)), fn
+      {"camera_id", id}, q when is_binary(id) and id != "" -> where(q, [i], i.camera_id == ^id)
+      {"zone_id", id}, q when is_binary(id) and id != "" -> where(q, [i], i.zone_id == ^id)
+      {"from", %DateTime{} = at}, q -> where(q, [i], i.captured_at >= ^at)
+      {"until", %DateTime{} = at}, q -> where(q, [i], i.captured_at < ^at)
+      _, q -> q
+    end)
   end
 
   def historical_options do

@@ -200,7 +200,7 @@ defmodule Sentinel.AreaCaptures.Writer do
 
       case state.process.(packet, area, previous) do
         {:ok, {next, action, _episode}} ->
-          if action == :open, do: metric(state.table, :saved)
+          if action in [:open, :capture], do: metric(state.table, :saved)
           {:cont, {:ok, Map.put(memory, key, Map.put(next, :source, packet.source))}}
 
         {:error, _} = error ->

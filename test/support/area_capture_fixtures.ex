@@ -31,6 +31,28 @@ defmodule Sentinel.AreaCaptureFixtures do
     episode
   end
 
+  def image_fixture(episode, attrs \\ %{}) do
+    defaults =
+      episode
+      |> Map.from_struct()
+      |> Map.take([:width, :height, :byte_size, :quality, :engine, :generation, :counts])
+
+    {:ok, image} =
+      AreaCaptures.insert_image(
+        Map.merge(
+          Map.merge(defaults, %{
+            episode_id: episode.id,
+            capture_key: Base.encode16(:crypto.strong_rand_bytes(32), case: :lower),
+            snapshot_key: Sentinel.AreaCaptures.Storage.new_key(),
+            captured_at: DateTime.utc_now()
+          }),
+          attrs
+        )
+      )
+
+    image
+  end
+
   def packet_fixture(attrs \\ %{}) do
     zone = %Sentinel.DetectionZones.Zone{
       id: Ecto.UUID.generate(),

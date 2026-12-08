@@ -1,5 +1,5 @@
 defmodule Sentinel.AreaCaptures.Timeline do
-  @moduledoc "Bounded activity histogram of episode starts, aggregated in PostgreSQL before pagination."
+  @moduledoc "Bounded activity histogram of saved images, aggregated in PostgreSQL before pagination."
   alias Sentinel.Repo
   @max_bins 288
   @steps [300, 900, 3600, 21_600, 86_400, 604_800, 2_592_000, 31_536_000]
@@ -10,10 +10,15 @@ defmodule Sentinel.AreaCaptures.Timeline do
          {:ok, result} <-
            Repo.query(
              """
-             SELECT floor(extract(epoch FROM (started_at - $1::timestamp)) / $3::bigint)::integer AS bin,
+             SELECT floor(extract(epoch FROM (captured_at - $1::timestamp)) / $3::bigint)::integer AS bin,
                     camera_id, count(*)
-             FROM area_capture_episodes
-             WHERE started_at >= $1 AND started_at < $2
+             FROM (
+               SELECT started_at AS captured_at, camera_id, zone_id FROM area_capture_episodes
+               UNION ALL
+               SELECT i.captured_at, e.camera_id, e.zone_id
+               FROM area_capture_images i JOIN area_capture_episodes e ON e.id = i.episode_id
+             ) images
+             WHERE captured_at >= $1 AND captured_at < $2
                AND ($4::text IS NULL OR camera_id = $4)
                AND ($5::text IS NULL OR zone_id = $5)
              GROUP BY bin, camera_id ORDER BY bin, camera_id

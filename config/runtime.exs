@@ -30,6 +30,9 @@ config :sentinel, :area_captures,
   max_cameras: visitor_integer.("AREA_CAPTURE_MAX_CAMERAS", 2, 1..8),
   root: System.get_env("AREA_CAPTURE_ROOT", Path.expand("../tmp/area-captures", __DIR__)),
   absence_grace_ms: visitor_integer.("AREA_CAPTURE_ABSENCE_GRACE_MS", 10_000, 1_000..300_000),
+  confirmation_ms: visitor_integer.("AREA_CAPTURE_CONFIRMATION_MS", 1_000, 100..30_000),
+  confirmation_samples: visitor_integer.("AREA_CAPTURE_CONFIRMATION_SAMPLES", 3, 2..100),
+  min_interval_ms: visitor_integer.("AREA_CAPTURE_MIN_INTERVAL_MS", 3_000, 1_000..300_000),
   queue_capacity: visitor_integer.("AREA_CAPTURE_QUEUE_CAPACITY", 8, 1..128)
 
 # config/runtime.exs is executed for all environments, including

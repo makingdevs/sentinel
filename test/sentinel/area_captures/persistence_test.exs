@@ -62,6 +62,91 @@ defmodule Sentinel.AreaCaptures.PersistenceTest do
     assert length(Path.wildcard(Path.join(Storage.root(), "*.jpg"))) == 2
   end
 
+  test "additional arrivals save immutable images in one episode and retry deduplicates" do
+    p = packet_fixture()
+    area = hd(p.areas)
+    {:ok, {memory, :open, episode}} = Persistence.process(p, area, nil)
+    more = %{area | counts: %{0 => 2}}
+    # A fleeting increase must not produce another image.
+    {:ok, {memory, :seen, _}} =
+      Persistence.process(
+        %{p | observation: 2, observed_at: 500, at: DateTime.add(p.at, 500, :millisecond)},
+        more,
+        memory
+      )
+
+    {:ok, {memory, :seen, _}} =
+      Persistence.process(
+        %{p | observation: 3, observed_at: 1000, at: DateTime.add(p.at, 1000, :millisecond)},
+        area,
+        memory
+      )
+
+    memory =
+      Enum.reduce(3..5, memory, fn n, m ->
+        {:ok, {m, :seen, _}} =
+          Persistence.process(
+            %{
+              p
+              | observation: n + 1,
+                observed_at: n * 500,
+                at: DateTime.add(p.at, n * 500, :millisecond)
+            },
+            more,
+            m
+          )
+
+        # A repeated detector observation must preserve the candidate without adding samples.
+        repeated = %{
+          p
+          | observation: n + 1,
+            observed_at: n * 500,
+            at: DateTime.add(p.at, n * 500, :millisecond)
+        }
+
+        {:ok, {m, :none, _}} = Persistence.process(repeated, more, m)
+        m
+      end)
+
+    final = %{p | observation: 7, observed_at: 3000, at: DateTime.add(p.at, 3000, :millisecond)}
+
+    assert {:error, %Ecto.Changeset{}} =
+             Persistence.process(%{final | quality: "invalid"}, more, memory)
+
+    assert AreaCaptures.count_images() == 1
+    assert length(Path.wildcard(Path.join(Storage.root(), "*.jpg"))) == 1
+
+    disconnect = fn camera, zone, fun ->
+      {:ok, _} = AreaCaptures.with_zone_lock(camera, zone, fun)
+      raise DBConnection.ConnectionError, message: "lost additional image acknowledgement"
+    end
+
+    assert {:error, DBConnection.ConnectionError} =
+             Persistence.process(final, more, memory, transact: disconnect)
+
+    assert {:ok, {memory, :capture, same}} = Persistence.process(final, more, memory)
+    assert same.id == episode.id
+    assert AreaCaptures.count_episodes() == 1
+    assert AreaCaptures.count_images() == 2
+    [extra, first] = AreaCaptures.list_images()
+    assert extra.episode_id == first.episode_id
+    assert first.snapshot_key == episode.snapshot_key
+    assert extra.snapshot_key != first.snapshot_key
+    assert extra.counts == %{"0" => 2}
+    assert extra.captured_at == final.at
+    assert AreaCaptures.get_image(extra.id).snapshot_key == extra.snapshot_key
+    assert AreaCaptures.get_image("#{episode.id}-9223372036854775808") == nil
+    assert length(Path.wildcard(Path.join(Storage.root(), "*.jpg"))) == 2
+    assert {:ok, {_, :none, _}} = Persistence.process(final, more, memory)
+    assert {:ok, {_, :seen, _}} = Persistence.process(%{final | generation: "restart"}, more, nil)
+    assert AreaCaptures.count_images() == 2
+    # Range and histogram count the additional image at its own timestamp.
+    filters = %{"from" => final.at, "until" => DateTime.add(final.at, 1)}
+    assert [only] = AreaCaptures.list_images(filters)
+    assert only.id == extra.id
+    assert {:ok, %{total: 1}} = Sentinel.AreaCaptures.Timeline.activity(filters)
+  end
+
   test "DB rollback removes only owned image; failure can be retried" do
     p = packet_fixture(%{quality: "invalid"})
     assert {:error, %Ecto.Changeset{}} = Persistence.process(p, hd(p.areas), nil)

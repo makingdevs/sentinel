@@ -1,7 +1,7 @@
 defmodule Sentinel.AreaCaptures.Persistence do
   @moduledoc "Serializes each camera/zone transition and coordinates private files with DB commits."
   alias Sentinel.AreaCaptures
-  alias Sentinel.AreaCaptures.{Encoder, Machine, Storage}
+  alias Sentinel.AreaCaptures.{Arrivals, Encoder, Machine, Storage}
 
   def process(packet, area, memory, opts \\ []) do
     transact = Keyword.get(opts, :transact, &AreaCaptures.with_zone_lock/3)
@@ -24,8 +24,16 @@ defmodule Sentinel.AreaCaptures.Persistence do
             max_gap_ms: Sentinel.Detection.get(:max_box_age_ms, 500)
           )
 
+        {arrivals, action} = arrival_action(action, episode, memory, packet, area)
+
         with {:ok, saved} <- apply_action(action, episode, packet, area, key) do
-          {:ok, {%{machine: machine, episode_id: saved && saved.id}, action, saved}}
+          arrivals =
+            if action == :open,
+              do: Arrivals.new(occupancy(area.counts), packet.at),
+              else: arrivals
+
+          {:ok,
+           {%{machine: machine, arrivals: arrivals, episode_id: saved && saved.id}, action, saved}}
         end
       end)
 
@@ -73,6 +81,22 @@ defmodule Sentinel.AreaCaptures.Persistence do
     end
   end
 
+  defp apply_action(:capture, episode, packet, area, key) do
+    capture_key =
+      :crypto.hash(
+        :sha256,
+        :erlang.term_to_binary(
+          {episode.id, packet.generation, packet.epoch, packet.revision, packet.observation,
+           packet.at}
+        )
+      )
+      |> Base.encode16(case: :lower)
+
+    with {:ok, _image} <- save_additional(episode, packet, area, key, capture_key) do
+      AreaCaptures.seen(episode, packet.at)
+    end
+  end
+
   defp apply_action(:seen, episode, packet, _area, _key),
     do: AreaCaptures.seen(episode, packet.at)
 
@@ -81,8 +105,66 @@ defmodule Sentinel.AreaCaptures.Persistence do
 
   defp apply_action(:none, episode, _packet, _area, _key), do: {:ok, episode}
 
+  defp arrival_action(:seen, episode, memory, packet, area) do
+    arrivals =
+      case memory do
+        %{episode_id: id, arrivals: arrivals} when id == episode.id and not is_nil(arrivals) ->
+          arrivals
+
+        _ ->
+          latest = AreaCaptures.latest_image(episode)
+          Arrivals.new(occupancy(latest.counts), latest.captured_at)
+      end
+
+    {arrivals, capture?} =
+      Arrivals.observe(arrivals, occupancy(area.counts), packet,
+        confirmation_ms: AreaCaptures.config(:confirmation_ms, 1_000),
+        confirmation_samples: AreaCaptures.config(:confirmation_samples, 3),
+        min_interval_ms: AreaCaptures.config(:min_interval_ms, 3_000),
+        max_gap_ms: Sentinel.Detection.get(:max_box_age_ms, 500)
+      )
+
+    {arrivals, if(capture?, do: :capture, else: :seen)}
+  end
+
+  defp arrival_action(:none, %{id: id}, %{episode_id: id, arrivals: arrivals}, _packet, %{
+         state: :occupied
+       }),
+       do: {arrivals, :none}
+
+  defp arrival_action(action, %{id: id}, %{episode_id: id, arrivals: arrivals}, _packet, _area)
+       when action == :none and not is_nil(arrivals),
+       do: {Arrivals.reset(arrivals), action}
+
+  defp arrival_action(action, _episode, _memory, _packet, _area), do: {nil, action}
+  defp occupancy(counts), do: counts |> Map.values() |> Enum.sum()
+
+  defp save_additional(episode, packet, area, key, capture_key) do
+    case AreaCaptures.image_by_key(capture_key) do
+      nil ->
+        with {:ok, jpeg} <- Encoder.encode(packet), :ok <- Storage.write(key, jpeg) do
+          AreaCaptures.insert_image(%{
+            episode_id: episode.id,
+            capture_key: capture_key,
+            captured_at: packet.at,
+            snapshot_key: key,
+            width: packet.width,
+            height: packet.height,
+            byte_size: byte_size(jpeg),
+            quality: packet.quality,
+            engine: packet.engine,
+            generation: packet.generation,
+            counts: Map.new(area.counts, fn {class, n} -> {to_string(class), n} end)
+          })
+        end
+
+      image ->
+        {:ok, image}
+    end
+  end
+
   defp finish({:ok, {_memory, action, episode}} = result, _key) do
-    if action in [:open, :close] and episode do
+    if action in [:open, :capture, :close] and episode do
       Phoenix.PubSub.broadcast(
         Sentinel.PubSub,
         "area_captures",
