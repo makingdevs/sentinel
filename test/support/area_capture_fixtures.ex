@@ -65,4 +65,34 @@ defmodule Sentinel.AreaCaptureFixtures do
       attrs
     )
   end
+
+  def enabled_area_fixture(camera_id, processing \\ %{}) do
+    base = Sentinel.DetectionZones.get_zone_set(camera_id)
+
+    {:ok, _} =
+      Sentinel.DetectionZones.save_zone_set(camera_id, base, %{
+        "revision" => to_string(base.revision),
+        "zones" => [
+          %{
+            "name" => "Acceso",
+            "classes" => [0],
+            "confidence" => 0.5,
+            "enabled" => true,
+            "vertices" => [
+              %{"x" => 0.1, "y" => 0.1},
+              %{"x" => 0.9, "y" => 0.1},
+              %{"x" => 0.9, "y" => 0.9}
+            ]
+          }
+        ]
+      })
+
+    {:ok, set} =
+      Sentinel.DetectionZones.configure_capture(
+        camera_id,
+        Map.merge(%{capture_enabled: true, capture_engine: "elixir"}, processing)
+      )
+
+    set
+  end
 end

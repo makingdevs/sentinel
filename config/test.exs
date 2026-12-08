@@ -1,6 +1,7 @@
 import Config
 
 config :sentinel, :visitor_counting, start_manager: false
+config :sentinel, :area_captures, start_manager: false
 
 # Configure your database
 #

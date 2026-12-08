@@ -7,6 +7,8 @@ defmodule Sentinel.Detection.Filter do
   def_output_pad(:output, accepted_format: %Membrane.RawVideo{pixel_format: :RGB})
 
   def_options(
+    camera_id: [spec: term(), default: nil],
+    quality: [spec: String.t(), default: "secundaria"],
     engine: [spec: String.t()],
     generation: [spec: String.t()],
     counting_rule: [spec: term(), default: nil],
@@ -17,10 +19,14 @@ defmodule Sentinel.Detection.Filter do
   def handle_init(_ctx, opts) do
     {[],
      %{
+       camera_id: opts.camera_id,
+       quality: opts.quality,
        engine: opts.engine,
        zones: opts.zones,
        zone_results: [],
        observation_epoch: 0,
+       capture_epoch: 0,
+       capture_fresh?: false,
        inflight_epoch: nil,
        counting_rule: opts.counting_rule,
        tracker: Sentinel.VisitorCounting.Tracker.new(),
@@ -93,6 +99,7 @@ defmodule Sentinel.Detection.Filter do
     max_age = Detection.get(:max_box_age_ms, 500)
     fresh? = fresh_result?(state, buffer.pts, now, max_age)
     {objects, age} = visible_result(state, fresh?, now)
+    state = capture_continuity(state, fresh?)
 
     :telemetry.execute(
       [:sentinel, :detection, :frame],
@@ -104,6 +111,7 @@ defmodule Sentinel.Detection.Filter do
 
     metadata =
       buffer.metadata
+      |> Map.put(:area_capture, capture_metadata(state, fresh?, zone_results))
       |> Map.put(:detected_objects, objects)
       |> Map.put(:detection_zones, %{
         revision: zone_revision(state.zones),
@@ -116,6 +124,37 @@ defmodule Sentinel.Detection.Filter do
 
     {status_actions(state.status, status) ++ [buffer: {:output, buffer}],
      %{state | status: status}}
+  end
+
+  defp capture_continuity(state, fresh?) do
+    epoch =
+      if state.capture_fresh? and not fresh?,
+        do: state.capture_epoch + 1,
+        else: state.capture_epoch
+
+    %{state | capture_epoch: epoch, capture_fresh?: fresh?}
+  end
+
+  defp capture_metadata(%{camera_id: nil}, _fresh?, _areas), do: nil
+
+  defp capture_metadata(state, fresh?, areas) do
+    if Sentinel.AreaCaptures.Source.claim(state.camera_id) do
+      %{
+        camera_id: state.camera_id,
+        source: self(),
+        quality: state.quality,
+        engine: state.engine,
+        generation: state.generation,
+        revision: zone_revision(state.zones),
+        epoch: {state.observation_epoch, state.capture_epoch},
+        observation: if(fresh?, do: {state.result_at, state.result_pts}, else: :unavailable),
+        observed_at: if(fresh?, do: state.result_at, else: System.monotonic_time(:millisecond)),
+        at: DateTime.utc_now(),
+        width: state.format.width,
+        height: state.format.height,
+        areas: areas
+      }
+    end
   end
 
   defp zone_revision(nil), do: 0
@@ -239,7 +278,10 @@ defmodule Sentinel.Detection.Filter do
 
     state = resume_pending(state)
 
-    {crossing_actions, state}
+    area_actions =
+      if valid? and state.camera_id != nil, do: [notify_parent: :area_progress], else: []
+
+    {crossing_actions ++ area_actions, state}
   end
 
   def handle_info(
@@ -260,7 +302,9 @@ defmodule Sentinel.Detection.Filter do
          busy: nil,
          timer: nil,
          ready?: false,
-         status: :error
+         status: :error,
+         capture_epoch: state.capture_epoch + 1,
+         capture_fresh?: false
      }}
   end
 
@@ -270,6 +314,8 @@ defmodule Sentinel.Detection.Filter do
     state = %{
       state
       | ready?: false,
+        capture_epoch: state.capture_epoch + 1,
+        capture_fresh?: false,
         tracker: Sentinel.VisitorCounting.Tracker.new(),
         tracking_session: Ecto.UUID.generate(),
         inflight_frame: nil,
@@ -339,6 +385,8 @@ defmodule Sentinel.Detection.Filter do
      %{
        state
        | ready?: false,
+         capture_epoch: state.capture_epoch + 1,
+         capture_fresh?: false,
          busy: nil,
          pending: nil,
          objects: [],

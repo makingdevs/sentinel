@@ -6,12 +6,22 @@ defmodule Sentinel.Detection.Drawer do
   def_output_pad(:output, accepted_format: %Membrane.RawVideo{pixel_format: :RGB})
 
   @impl true
-  def handle_init(_ctx, _opts), do: {[], %{objects: nil, zones: nil, overlay: nil, format: nil}}
+  def handle_init(_ctx, _opts),
+    do:
+      {[],
+       %{objects: nil, zones: nil, overlay: nil, format: nil, capture_marker: nil, capture_gap: 0}}
 
   @impl true
   def handle_stream_format(:input, format, _ctx, _state) do
     {[stream_format: {:output, format}],
-     %{objects: nil, zones: nil, overlay: nil, format: format}}
+     %{
+       objects: nil,
+       zones: nil,
+       overlay: nil,
+       format: format,
+       capture_marker: nil,
+       capture_gap: 0
+     }}
   end
 
   @impl true
@@ -21,7 +31,26 @@ defmodule Sentinel.Detection.Drawer do
     {payload, state} =
       render(buffer.payload, objects, Map.get(buffer.metadata, :detection_zones), state)
 
+    state = capture(Map.get(buffer.metadata, :area_capture), payload, state)
     {[buffer: {:output, %{buffer | payload: payload}}], state}
+  end
+
+  defp capture(nil, _payload, state), do: state
+
+  defp capture(packet, payload, state) do
+    marker = {packet.source, packet.revision, packet.epoch, packet.observation}
+
+    if marker == state.capture_marker do
+      state
+    else
+      packet =
+        packet |> Map.put(:payload, payload) |> Map.put(:epoch, {packet.epoch, state.capture_gap})
+
+      case Sentinel.AreaCaptures.Writer.enqueue(packet) do
+        :ok -> %{state | capture_marker: marker}
+        {:error, _} -> %{state | capture_gap: state.capture_gap + 1}
+      end
+    end
   end
 
   @doc false

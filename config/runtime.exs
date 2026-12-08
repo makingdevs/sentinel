@@ -26,6 +26,12 @@ config :sentinel, :visitor_counting,
   queue_capacity: visitor_integer.("VISITOR_QUEUE_CAPACITY", 8, 1..128),
   retention_days: visitor_integer.("VISITOR_RETENTION_DAYS", 7, 1..365)
 
+config :sentinel, :area_captures,
+  max_cameras: visitor_integer.("AREA_CAPTURE_MAX_CAMERAS", 2, 1..8),
+  root: System.get_env("AREA_CAPTURE_ROOT", Path.expand("../tmp/area-captures", __DIR__)),
+  absence_grace_ms: visitor_integer.("AREA_CAPTURE_ABSENCE_GRACE_MS", 10_000, 1_000..300_000),
+  queue_capacity: visitor_integer.("AREA_CAPTURE_QUEUE_CAPACITY", 8, 1..128)
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration

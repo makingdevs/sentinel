@@ -18,6 +18,51 @@ defmodule Sentinel.DetectionZones do
     end
   end
 
+  def capture_sets do
+    Repo.all(
+      from s in ZoneSet,
+        join: c in Camera,
+        on: c.id == s.camera_id,
+        where: s.capture_enabled and is_nil(c.archived_at),
+        order_by: s.camera_id
+    )
+    |> Enum.filter(&Enum.any?(&1.zones, fn zone -> zone.enabled end))
+  end
+
+  def configure_capture(camera_id, attrs) do
+    Repo.transact(fn ->
+      case Repo.one(from c in Camera, where: c.id == ^camera_id, lock: "FOR UPDATE") do
+        %Camera{archived_at: nil} ->
+          set = get_zone_set(camera_id)
+          cs = ZoneSet.capture_changeset(set, attrs)
+
+          cs =
+            if Ecto.Changeset.get_field(cs, :capture_enabled) and
+                 not Enum.any?(set.zones, & &1.enabled),
+               do:
+                 Ecto.Changeset.add_error(
+                   cs,
+                   :capture_enabled,
+                   "configura y habilita al menos un área primero"
+                 ),
+               else: cs
+
+          Repo.insert_or_update(cs, stale_error_field: :revision)
+
+        _ ->
+          {:error, :unknown_camera}
+      end
+    end)
+    |> notify()
+  end
+
+  def disable_captures(camera_id) do
+    case Repo.get_by(ZoneSet, camera_id: camera_id) do
+      nil -> {:ok, nil}
+      set -> set |> ZoneSet.capture_changeset(%{capture_enabled: false}) |> Repo.update()
+    end
+  end
+
   def change_zone_set(%ZoneSet{} = set, attrs \\ %{}) do
     case valid_payload?(set, attrs) do
       true ->
@@ -65,6 +110,12 @@ defmodule Sentinel.DetectionZones do
   end
 
   defp notify({:ok, set} = result) do
+    Phoenix.PubSub.broadcast(
+      Sentinel.PubSub,
+      "area_capture_settings",
+      {:area_settings_changed, set.camera_id}
+    )
+
     Phoenix.PubSub.broadcast(
       Sentinel.PubSub,
       topic(set.camera_id),

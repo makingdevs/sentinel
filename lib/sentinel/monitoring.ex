@@ -24,7 +24,7 @@ defmodule Sentinel.Monitoring do
       Repo.all(
         from r in Sentinel.VisitorCounting.Rule,
           where: r.camera_id in ^ids,
-          select: {r.camera_id, r.enabled}
+          select: {r.camera_id, %{enabled: r.enabled, engine: r.engine}}
       )
       |> Map.new()
 
@@ -40,16 +40,20 @@ defmodule Sentinel.Monitoring do
         {id, value} -> {id, value}
       end)
 
+    area_details = Sentinel.AreaCaptures.catalog_details(ids)
+
     Enum.map(cameras, fn camera ->
-      enabled = Map.get(rules, camera.id, false)
+      rule = Map.get(rules, camera.id, %{enabled: false, engine: nil})
 
       %{
         camera: camera,
         sources: Map.get(sources, camera.id, []),
-        counting_enabled: enabled,
+        counting_enabled: rule.enabled,
+        counting_engine: rule.engine,
         counting_status: Sentinel.VisitorCounting.Manager.status(camera.id),
         last_capture: Map.get(captures, camera.id)
       }
+      |> Map.merge(Map.fetch!(area_details, camera.id))
     end)
   end
 
@@ -135,7 +139,10 @@ defmodule Sentinel.Monitoring do
           {:error, changeset} -> Repo.rollback(changeset)
         end
 
-        :ok
+        case Sentinel.DetectionZones.disable_captures(id) do
+          {:ok, _} -> :ok
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
       end)
 
     case result do

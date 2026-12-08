@@ -21,6 +21,7 @@ defmodule Sentinel.Application do
       {DynamicSupervisor,
        strategy: :one_for_one, name: Sentinel.Detection.Supervisor, max_children: 8},
       Sentinel.VisitorCounting.Supervisor,
+      Sentinel.AreaCaptures.Supervisor,
       # Start to serve requests, typically the last entry
       SentinelWeb.Endpoint
     ]

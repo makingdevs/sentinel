@@ -7,6 +7,42 @@ defmodule Sentinel.AreaCaptures do
   def config(key, default),
     do: Application.get_env(:sentinel, :area_captures, []) |> Keyword.get(key, default)
 
+  def catalog_details(camera_ids) do
+    sets =
+      Repo.all(from s in Sentinel.DetectionZones.ZoneSet, where: s.camera_id in ^camera_ids)
+      |> Map.new(&{&1.camera_id, &1})
+
+    captures =
+      Repo.all(
+        from e in Episode,
+          where: e.camera_id in ^camera_ids,
+          group_by: e.camera_id,
+          select: {e.camera_id, max(e.started_at)}
+      )
+      |> Map.new()
+
+    Map.new(camera_ids, fn id ->
+      set = Map.get(sets, id, %Sentinel.DetectionZones.ZoneSet{camera_id: id})
+      count = Enum.count(set.zones, & &1.enabled)
+
+      status =
+        cond do
+          not set.capture_enabled -> :disabled
+          count == 0 -> :no_areas
+          true -> Sentinel.AreaCaptures.Manager.status(id)
+        end
+
+      {id,
+       %{
+         area_config: set,
+         area_enabled: set.capture_enabled,
+         area_count: count,
+         area_status: status,
+         area_last_capture: Map.get(captures, id)
+       }}
+    end)
+  end
+
   def get_episode(id) when is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807,
     do: Repo.get(Episode, id)
 
