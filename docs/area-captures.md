@@ -1,0 +1,149 @@
+# Capturas por área
+
+`/area-captures` es un historial local independiente de `/visitors`. Cada episodio
+representa ocupación del polígono, no identidad de una persona. Las clases son las
+seleccionadas en el área (personas y, cuando esté configurado, autos).
+
+La primera observación ocupada admitida congela el frame que recibe su overlay
+en el pipeline autónomo de áreas. La imagen corresponde a ese procesamiento en
+segundo plano; el reproductor puede mostrar otro momento o usar otro motor. Al persistir se guarda una sola imagen JPEG, calidad 85,
+de ese RGB (hasta 1280 × 1280 y 8 MiB). Una permanencia larga actualiza únicamente
+la última presencia; el JPEG y el nombre/revisión originales permanecen intactos.
+Si la cola está llena se intenta admitir otro frame ocupado en la siguiente
+observación. Una imagen admitida no cambia durante los tres intentos de escritura.
+
+## Ausencia y fuentes
+
+El cierre requiere 10 segundos de observaciones vacías válidas consecutivas.
+`AREA_CAPTURE_ABSENCE_GRACE_MS` permite cambiar ese valor. Una presencia cancela
+la ausencia pendiente. Datos vencidos, errores, desconexiones, cambios de
+configuración/formato, saltos entre observaciones y pérdidas por saturación
+reinician esa confirmación. No se usa un temporizador que cierre sin evidencia.
+Los episodios abiertos sobreviven al reinicio de la aplicación en PostgreSQL;
+la siguiente fuente retoma la misma fila sin otra foto y empieza una confirmación
+nueva si encuentra el área vacía. Eliminar/deshabilitar un área la deja sin datos;
+no cierra ni borra su episodio ni sus imágenes. El detalle indica «Abierto» como
+pendiente de ausencia confirmada, sin afirmar que la cámara siga conectada.
+
+## Activación y ejecución sin espectadores
+
+1. En `/cameras`, seleccionar la cámara y abrir **Configurar áreas**. Dibujar y
+   guardar al menos un polígono con «Área habilitada».
+2. En ese mismo panel, en **Procesamiento continuo de áreas**, activar «Procesar
+   áreas sin espectadores», elegir «Motor de áreas» (Elixir/ONNX o Python/YOLO) y
+   guardar el procesamiento. El conteo continuo de cruces se configura por
+   separado en **Configurar conteo de cruces**, en la misma pantalla de cámaras.
+3. En `/cameras/catalog`, verificar el indicador **Áreas** del canal. «Conectando» indica inicio del
+   pipeline; «Procesando · sin capturas» indica que todavía no se ha persistido
+   ningún episodio. «Sin conexión», «Sin capacidad» y «Saturado» son estados
+   distintos de la habilitación guardada.
+4. Consultar las imágenes en `/area-captures`. Se pueden cerrar todas las
+   pantallas: el manager mantiene un proceso supervisado por cámara habilitada,
+   usa el RTSP secundario y reinicia la conexión con backoff si falla. Al reiniciar
+   la aplicación recupera la habilitación guardada en PostgreSQL.
+
+El catálogo presenta un resumen de **Cruces** y **Áreas**, con estado, motor y
+última captura de cada procesamiento. No contiene controles de habilitación ni
+selección de motor. El enlace **Configurar procesamiento** abre `/cameras` con
+ese canal ya seleccionado.
+
+Los indicadores **Cruces** y **Áreas** y sus últimas capturas son independientes.
+El motor del reproductor solo controla su overlay; no activa ni desactiva ninguno
+de los dos procesos de análisis. El pipeline HLS no escribe capturas de área,
+evitando que un espectador compita con la fuente autónoma o duplique episodios.
+No se agrega ni se modifica una regla de cruces al habilitar áreas.
+
+Las configuraciones existentes no se activan automáticamente al migrar. Hace
+falta una habilitación explícita en el panel de áreas de la cámara. Desactivar el procesamiento o
+eliminar/deshabilitar todos sus polígonos detiene el proceso; no borra ni cierra
+por ausencia los episodios históricos. Archivar una cámara desactiva sus áreas;
+restaurarla requiere habilitarlas de nuevo. Los cambios de polígonos/motor y de
+fuente reinician el pipeline afectado sin generar una segunda foto del episodio
+que siga abierto. Un watchdog reinicia pipelines sin progreso.
+
+Registry permite una única fuente de captura por cámara en el nodo. El bloqueo
+advisory y el índice parcial en PostgreSQL impiden dos episodios abiertos por
+cámara/área. Ejecutar una única instancia de ingestión por cámara; Registry no es
+un mecanismo de elección distribuida entre instalaciones independientes.
+
+## Configuración y volumen durable
+
+- `AREA_CAPTURE_ROOT`: ruta absoluta del volumen privado (por defecto
+  `tmp/area-captures` en desarrollo). En producción configurar explícitamente un
+  volumen persistente, por ejemplo `/var/lib/sentinel/area-captures`.
+- `AREA_CAPTURE_ABSENCE_GRACE_MS`: 10000; rango permitido 1000–300000.
+- `AREA_CAPTURE_MAX_CAMERAS`: 2 procesos de cámara, rango 1–8. Las cámaras que
+  excedan el límite muestran «Sin capacidad» y esperan un lugar. El límite global
+  de workers de detección también es compartido con cruces y reproductores.
+- `AREA_CAPTURE_QUEUE_CAPACITY`: 8 frames, rango 1–128. Un frame RGB de 1280²
+  consume aproximadamente 4.7 MiB; no aumentar este límite sin medir memoria.
+
+El directorio debe pertenecer exclusivamente al usuario de Sentinel. El storage
+establece directorio 0700, JPEG/temporales 0600 y rename atómico en el mismo
+filesystem. Rechaza symlinks y raíces superpuestas con `priv/static` o las imágenes
+de cruces. No exponer el volumen por un servidor estático ni compartirlo con
+usuarios que puedan reemplazar directorios durante operaciones de archivo.
+
+El controlador resuelve la imagen desde un ID numérico, exige acceso loopback y
+responde `private, no-store` y `nosniff`. La LiveView también comprueba el peer del
+WebSocket. Mantener este límite al configurar proxies; no publicar estas rutas
+mediante un proxy que haga parecer local todo tráfico externo.
+
+## Migración, activación y prueba real
+
+1. Montar el volumen persistente, establecer propietario/permisos y configurar
+   `AREA_CAPTURE_ROOT`. Comprobar escritura con el mismo usuario del release.
+2. Respaldar DB y volumen; ensayar restauración en una instancia aislada antes de
+   activar en producción. Confirmar que las claves de cada fila recuperan el JPEG.
+3. Aplicar las migraciones aditivas `create_area_capture_episodes` y
+   `add_area_capture_processing_settings` con el mecanismo
+   habitual del release y publicar la aplicación. No mover archivos de cruces.
+4. Habilitar el procesamiento autónomo con un área configurada. Cerrar todos
+   los reproductores y entrar al área:
+   aparece un episodio con imagen en `/area-captures`. Permanecer más de 10 s:
+   sigue una sola imagen. Salir durante 10 s de resultados válidos: se cierra.
+   Reingresar: aparece un segundo episodio y JPEG.
+5. Interrumpir detector/stream durante una ausencia pendiente: debe continuar
+   abierto; retomar y comprobar que hacen falta otros 10 s válidos. Abrir otra
+   calidad/motor del reproductor: no debe duplicar. Reiniciar el proceso autónomo:
+   retoma el episodio abierto sin otra foto.
+6. Renombrar/eliminar la zona y archivar la cámara: comprobar el historial y sus
+   filtros históricos. Verificar 403 desde un cliente remoto y 404 para un JPEG
+   ausente. Confirmar que las imágenes no aparecen en el historial de cruces.
+
+La prueba con cámara física y el ensayo de backup/restore son comprobaciones
+operativas pendientes en el ambiente de destino; las pruebas automatizadas usan
+frames RGB y PostgreSQL local, sin exponer cámaras ni activar producción.
+
+## Métricas, capacidad y recuperación
+
+No hay pruning, expiración ni borrado automático de áreas. La tarea de retención
+de cruces no conoce esta tabla ni su raíz. El crecimiento aproximado es:
+`episodios/día × JPEG medio × días`. Medir tamaño medio y tasa real durante el
+piloto; reservar capacidad y alertar antes de llenar el volumen.
+
+En IEx, `Sentinel.AreaCaptures.stats()` devuelve episodios, bytes referenciados y
+abiertos. `Sentinel.AreaCaptures.Writer.stats()` devuelve cola, capacidad,
+guardados, saturación, fallos e imágenes descartadas tras tres intentos. El evento
+telemetry `[:sentinel, :area_captures, :write]` publica los contadores. Alertar por
+fallos/saturación/descartes, crecimiento anómalo de abiertos y espacio libre del
+filesystem (`df`); no responder a las alertas borrando capturas automáticamente.
+La UI recibe avisos de guardado fallido para sesiones abiertas.
+
+Los reintentos son finitos (inicial + dos, backoff 1 s y 2 s). Si se agotan, se
+libera la cola; una observación ocupada posterior puede volver a intentar la
+captura si no existe aún un episodio. La captura no ejecuta IO en callbacks multimedia. Las señales de drenaje del
+writer están agrupadas: se mantiene un único despertar pendiente durante el
+procesamiento o los reintentos, sin acumular notificaciones por frame.
+
+Un rollback confirmado elimina solo el JPEG creado por ese intento. Una pérdida
+de conexión durante COMMIT conserva el JPEG porque la transacción pudo confirmar.
+Tras un incidente, detener ingestión, hacer backup, comparar claves referenciadas
+en `area_capture_episodes` contra los JPEG del volumen, revisar huérfanos y
+recuperarlos/manipularlos solo mediante una intervención operativa explícita.
+No hay reconciliador que elimine archivos automáticamente.
+
+Para backups consistentes detener ingestión durante el backup coordinado de DB y
+volumen, o usar snapshots coordinados. Restaurar ambos en un entorno aislado,
+verificar conteos, permisos y acceso a JPEGs mediante el controlador; registrar la
+fecha del ensayo, responsables y capacidad disponible antes del despliegue.
