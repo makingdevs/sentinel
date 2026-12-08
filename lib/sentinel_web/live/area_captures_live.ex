@@ -192,9 +192,9 @@ defmodule SentinelWeb.AreaCapturesLive do
 
       with {:ok, activity} <- Timeline.activity(query) do
         %{
-          episodes: AreaCaptures.list_episodes(image_query, page),
-          total: AreaCaptures.count_episodes(image_query),
-          episode: AreaCaptures.get_episode(id),
+          episodes: AreaCaptures.list_images(image_query, page),
+          total: AreaCaptures.count_images(image_query),
+          episode: AreaCaptures.get_image(id),
           options: AreaCaptures.historical_options(),
           cameras: cameras,
           colors: colors,

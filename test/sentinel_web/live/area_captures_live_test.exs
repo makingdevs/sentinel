@@ -25,6 +25,32 @@ defmodule SentinelWeb.AreaCapturesLiveTest do
     assert has_element?(view, "#area-open-#{e.id}")
   end
 
+  test "multiple images share an episode but keep individual times, counts and detail", %{
+    conn: conn
+  } do
+    at =
+      Sentinel.LocalTime.midnight_utc(Sentinel.LocalTime.today()) |> Map.put(:microsecond, {0, 6})
+
+    episode = episode_fixture(%{started_at: at, last_seen_at: DateTime.add(at, 600)})
+    image = image_fixture(episode, %{captured_at: DateTime.add(at, 600), counts: %{"0" => 2}})
+    id = "#{episode.id}-#{image.id}"
+    {:ok, view, _} = live(conn, "/area-captures")
+    render_async(view, 2_000)
+    assert has_element?(view, "#area-total", "2 capturas")
+    assert has_element?(view, "#area-open-#{episode.id}")
+    assert has_element?(view, "#area-open-#{id}")
+    assert has_element?(view, "#area-timeline-summary", "2 capturas")
+    view |> element("#area-bin-2") |> render_click()
+    render_async(view, 2_000)
+    refute has_element?(view, "#area-open-#{episode.id}")
+    assert has_element?(view, "#area-open-#{id}")
+    view |> element("#area-open-#{id}") |> render_click()
+    render_async(view, 2_000)
+    assert has_element?(view, "#area-detail-metadata", "Inicio del episodio #{episode.id}")
+    assert has_element?(view, "#area-detail-metadata", "Personas: 2")
+    assert has_element?(view, "#area-detail-image-#{id} img[src='/area-captures/#{id}/snapshot']")
+  end
+
   test "pagination and historical filters remain in URL", %{conn: conn} do
     first = episode_fixture()
     for _ <- 1..24, do: episode_fixture()
@@ -116,7 +142,7 @@ defmodule SentinelWeb.AreaCapturesLiveTest do
     view |> element("#area-bin-144") |> render_click()
     render_async(view, 1_000)
     assert has_element?(view, "#area-bin-144[aria-pressed=true]")
-    assert has_element?(view, "#area-total", "25 episodios")
+    assert has_element?(view, "#area-total", "25 capturas")
     refute has_element?(view, "#area-open-#{other.id}")
     view |> element("#area-next") |> render_click()
     render_async(view, 1_000)
@@ -130,7 +156,7 @@ defmodule SentinelWeb.AreaCapturesLiveTest do
     assert has_element?(view, "#area-bin-144[aria-pressed=true]")
     view |> element("#area-reset-selection") |> render_click()
     render_async(view, 1_000)
-    assert has_element?(view, "#area-total", "26 episodios")
+    assert has_element?(view, "#area-total", "26 capturas")
     refute has_element?(view, "#area-selected-interval")
   end
 

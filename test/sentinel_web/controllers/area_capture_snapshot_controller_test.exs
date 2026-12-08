@@ -38,6 +38,26 @@ defmodule SentinelWeb.AreaCaptureSnapshotControllerTest do
         do: assert(response(get(conn, "/area-captures/#{id}/snapshot"), 404))
   end
 
+  test "additional images retain private access and cannot be read under another episode", %{
+    conn: conn,
+    episode: episode
+  } do
+    image = image_fixture(episode)
+    :ok = Storage.write(image.snapshot_key, <<255, 216, 255, 217>>)
+    id = "#{episode.id}-#{image.id}"
+    response = get(conn, "/area-captures/#{id}/snapshot")
+    assert response(response, 200) == <<255, 216, 255, 217>>
+    assert get_resp_header(response, "cache-control") == ["private, no-store"]
+
+    assert response(
+             get(%{conn | remote_ip: {203, 0, 113, 2}}, "/area-captures/#{id}/snapshot"),
+             403
+           )
+
+    other = episode_fixture()
+    assert response(get(conn, "/area-captures/#{other.id}-#{image.id}/snapshot"), 404)
+  end
+
   test "missing image or symlink returns 404", %{conn: conn, episode: e} do
     {:ok, path} = Storage.path(e.snapshot_key)
     File.rm!(path)

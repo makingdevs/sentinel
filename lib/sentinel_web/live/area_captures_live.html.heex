@@ -4,7 +4,7 @@
       <p class="text-xs uppercase tracking-[0.2em] text-teal-300">Sentinel · Presencia</p>
       <h1 class="mt-2 text-3xl font-semibold tracking-tight">Capturas por área</h1>
       <p class="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
-        Una imagen por episodio de ocupación. El cierre requiere ausencia válida sostenida. Las interrupciones de datos mantienen el episodio abierto. Horario de Ciudad de México (CST).
+        Una captura inicial y nuevas imágenes al aumentar la ocupación confirmada dentro del mismo episodio. El cierre requiere ausencia válida sostenida. Las interrupciones de datos mantienen el episodio abierto. Horario de Ciudad de México (CST).
       </p>
     </div>
     <nav class="flex gap-2" aria-label="Historiales">
@@ -129,7 +129,7 @@
       </li>
     </ul>
     <p class="mt-3 text-xs leading-5 text-slate-500">
-      Cada captura corresponde al inicio de un episodio. Las barras no representan personas únicas ni la duración de ocupación. Las franjas grises indican intervalos sin capturas.
+      Cada barra cuenta las imágenes guardadas, incluidas las capturas adicionales del mismo episodio. Las barras no representan personas únicas ni la duración de ocupación. Las franjas grises indican intervalos sin capturas.
     </p>
   </section>
   <p
@@ -146,7 +146,7 @@
     )} CST.
   </p>
   <div class="mb-5 flex items-center justify-between gap-3 text-sm">
-    <p id="area-total" class="text-slate-400">{@total} episodios · página {@page}</p>
+    <p id="area-total" class="text-slate-400">{@total} capturas · página {@page}</p>
     <p :if={@loading?} id="area-loading" role="status" class="text-teal-200">
       Cargando capturas…
     </p>
@@ -164,7 +164,7 @@
     id="area-captures"
     phx-update="stream"
     class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-    aria-label="Episodios de presencia"
+    aria-label="Capturas de presencia"
   >
     <p
       id="area-empty"
@@ -217,7 +217,7 @@
             {camera_name(@camera_names, episode.camera_id)}
           </p>
           <p class="text-sm tabular-nums text-slate-300">
-            {LocalTime.format(episode.started_at)}
+            {LocalTime.format(episode.captured_at)}
           </p>
           <p class="text-xs text-slate-400">{count_label(episode.counts)}</p>
         </div>
@@ -282,7 +282,7 @@
           </div>
           <dl id="area-detail-metadata" class="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <div>
-              <dt class="text-slate-400">Inicio</dt><dd>
+              <dt class="text-slate-400">Inicio del episodio {@episode.episode_id}</dt><dd>
                 {LocalTime.format(@episode.started_at)} CST
               </dd>
             </div>
@@ -301,6 +301,11 @@
             <div>
               <dt class="text-slate-400">Última presencia válida</dt><dd>
                 {LocalTime.format(@episode.last_seen_at)} CST
+              </dd>
+            </div>
+            <div>
+              <dt class="text-slate-400">Hora de captura</dt><dd>
+                {LocalTime.format(@episode.captured_at)} CST
               </dd>
             </div>
             <div>

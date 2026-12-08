@@ -4,7 +4,7 @@ defmodule SentinelWeb.AreaCaptureSnapshotController do
   alias Sentinel.AreaCaptures.Storage
 
   def show(conn, %{"id" => id}) do
-    with %{snapshot_key: key} <- AreaCaptures.get_episode(id),
+    with %{snapshot_key: key} <- AreaCaptures.get_image(id),
          {:ok, path} <- Storage.path(key),
          {:ok, %{type: :regular}} <- File.lstat(path) do
       conn

@@ -6,18 +6,43 @@ seleccionadas en el área (personas y, cuando esté configurado, autos).
 
 La primera observación ocupada admitida congela el frame que recibe su overlay
 en el pipeline autónomo de áreas. La imagen corresponde a ese procesamiento en
-segundo plano; el reproductor puede mostrar otro momento o usar otro motor. Al persistir se guarda una sola imagen JPEG, calidad 85,
-de ese RGB (hasta 1280 × 1280 y 8 MiB). Una permanencia larga actualiza únicamente
-la última presencia; el JPEG y el nombre/revisión originales permanecen intactos.
+segundo plano; el reproductor puede mostrar otro momento o usar otro motor. Cada captura guarda un JPEG, calidad 85,
+de ese RGB (hasta 1280 × 1280 y 8 MiB). Una permanencia sin cambios actualiza la última presencia. Un aumento confirmado
+de ocupación guarda otra imagen en el mismo episodio; los JPEG previos y el
+nombre/revisión originales permanecen intactos.
 Si la cola está llena se intenta admitir otro frame ocupado en la siguiente
 observación. Una imagen admitida no cambia durante los tres intentos de escritura.
+
+## Varias capturas en un episodio
+
+La captura inicial es inmediata. Un aumento del total de objetos de las clases
+configuradas (personas en un área de personas) se confirma con al menos tres
+observaciones distintas durante un segundo, sin huecos mayores al límite de
+vigencia del detector. Se requieren al menos tres segundos desde la captura
+anterior. Si el aumento sigue presente, se guarda al cumplirse ese intervalo.
+Una disminución estable rearma el nivel de referencia sin guardar una imagen;
+un cambio fugaz, un frame repetido o una interrupción no confirma una llegada.
+El vacío sólo cierra el episodio mediante la regla existente de diez segundos.
+
+Los parámetros de runtime son `AREA_CAPTURE_CONFIRMATION_MS` (1000),
+`AREA_CAPTURE_CONFIRMATION_SAMPLES` (3) y `AREA_CAPTURE_MIN_INTERVAL_MS` (3000).
+Se conservan la foto inicial y las URLs antiguas; las adicionales se almacenan
+con sus propios conteos/hora y una referencia al episodio. El historial muestra
+una tarjeta por imagen y el detalle identifica el episodio compartido.
+Los reintentos deduplican cada observación y un reinicio recupera el último
+conteo capturado y su hora. La confirmación temporal vuelve a empezar.
+
+Esta regla detecta aumentos de ocupación, no identidades: si sale alguien y entra
+otra persona manteniendo el total, no garantiza una nueva captura. Las oclusiones
+prolongadas también pueden parecer disminuciones y aumentos; ajustar confirmación
+según la cámara. No se introduce seguimiento de personas en este cambio.
 
 ## Gráfica temporal del historial
 
 El historial incluye una gráfica de capturas por intervalo, con colores y leyenda
 por cámara, respetando las fechas y los filtros de cámara/área histórica. Cada
-captura cuenta en el inicio del episodio (`started_at`); un episodio abierto no
-se repite en cada intervalo. La gráfica no mide personas únicas ni ocupación
+imagen cuenta en su propia hora de captura; varias imágenes pueden pertenecer
+al mismo episodio. Un episodio abierto sin nuevas llegadas no se repite. La gráfica no mide personas únicas ni ocupación
 acumulada.
 
 Para un día se usan bloques de cinco minutos en horario CST. Los rangos mayores
@@ -102,7 +127,7 @@ filesystem. Rechaza symlinks y raíces superpuestas con `priv/static` o las imá
 de cruces. No exponer el volumen por un servidor estático ni compartirlo con
 usuarios que puedan reemplazar directorios durante operaciones de archivo.
 
-El controlador resuelve la imagen desde un ID numérico, exige acceso loopback y
+El controlador resuelve la imagen desde el ID del episodio para la foto inicial o el par episodio-imagen para las adicionales, exige acceso loopback y
 responde `private, no-store` y `nosniff`. La LiveView también comprueba el peer del
 WebSocket. Mantener este límite al configurar proxies; no publicar estas rutas
 mediante un proxy que haga parecer local todo tráfico externo.
@@ -114,12 +139,14 @@ mediante un proxy que haga parecer local todo tráfico externo.
 2. Respaldar DB y volumen; ensayar restauración en una instancia aislada antes de
    activar en producción. Confirmar que las claves de cada fila recuperan el JPEG.
 3. Aplicar las migraciones aditivas `create_area_capture_episodes` y
-   `add_area_capture_processing_settings` con el mecanismo
+   `add_area_capture_processing_settings` y `create_area_capture_images` con el mecanismo
    habitual del release y publicar la aplicación. No mover archivos de cruces.
 4. Habilitar el procesamiento autónomo con un área configurada. Cerrar todos
    los reproductores y entrar al área:
    aparece un episodio con imagen en `/area-captures`. Permanecer más de 10 s:
-   sigue una sola imagen. Salir durante 10 s de resultados válidos: se cierra.
+   sigue una sola imagen si no cambia la ocupación. Hacer entrar otra persona y
+   mantener el aumento: aparece otra imagen del mismo episodio. Salir durante
+   10 s de resultados válidos: se cierra.
    Reingresar: aparece un segundo episodio y JPEG.
 5. Interrumpir detector/stream durante una ausencia pendiente: debe continuar
    abierto; retomar y comprobar que hacen falta otros 10 s válidos. Abrir otra
@@ -137,10 +164,10 @@ frames RGB y PostgreSQL local, sin exponer cámaras ni activar producción.
 
 No hay pruning, expiración ni borrado automático de áreas. La tarea de retención
 de cruces no conoce esta tabla ni su raíz. El crecimiento aproximado es:
-`episodios/día × JPEG medio × días`. Medir tamaño medio y tasa real durante el
+`capturas/día × JPEG medio × días`. Medir tamaño medio y tasa real durante el
 piloto; reservar capacidad y alertar antes de llenar el volumen.
 
-En IEx, `Sentinel.AreaCaptures.stats()` devuelve episodios, bytes referenciados y
+En IEx, `Sentinel.AreaCaptures.stats()` devuelve episodios, imágenes totales, bytes referenciados y
 abiertos. `Sentinel.AreaCaptures.Writer.stats()` devuelve cola, capacidad,
 guardados, saturación, fallos e imágenes descartadas tras tres intentos. El evento
 telemetry `[:sentinel, :area_captures, :write]` publica los contadores. Alertar por
@@ -150,7 +177,8 @@ La UI recibe avisos de guardado fallido para sesiones abiertas.
 
 Los reintentos son finitos (inicial + dos, backoff 1 s y 2 s). Si se agotan, se
 libera la cola; una observación ocupada posterior puede volver a intentar la
-captura si no existe aún un episodio. La captura no ejecuta IO en callbacks multimedia. Las señales de drenaje del
+captura inicial si no existe aún un episodio, o una captura adicional si continúa
+un aumento confirmado pendiente. La captura no ejecuta IO en callbacks multimedia. Las señales de drenaje del
 writer están agrupadas: se mantiene un único despertar pendiente durante el
 procesamiento o los reintentos, sin acumular notificaciones por frame.
 
