@@ -176,4 +176,47 @@ defmodule SentinelWeb.CameraCatalogLiveTest do
     expected = Sentinel.LocalTime.relative(event.snapshot_received_at, DateTime.utc_now())
     assert has_element?(view, "#catalog-camera-division-1 time", expected)
   end
+
+  test "catalog summarizes each processor and links to camera configuration without area controls",
+       %{conn: conn} do
+    camera = Repo.insert!(%Camera{id: "area-ui", branch: "Sucursal", label: "Acceso"})
+
+    set =
+      Sentinel.AreaCaptureFixtures.enabled_area_fixture(camera.id, %{capture_engine: "python"})
+
+    episode =
+      Sentinel.AreaCaptureFixtures.episode_fixture(%{
+        camera_id: camera.id,
+        zone_id: hd(set.zones).id
+      })
+
+    {:ok, _} =
+      Sentinel.VisitorCounting.configure_rule(camera.id, %{enabled: true, engine: "elixir"})
+
+    {:ok, view, _} = live(conn, ~p"/cameras/catalog")
+    assert has_element?(view, "#catalog-crossings-area-ui", "Elixir · ONNX")
+    assert has_element?(view, "#catalog-areas-area-ui", "Python · YOLO")
+
+    assert has_element?(
+             view,
+             "#catalog-areas-area-ui time[datetime='#{DateTime.to_iso8601(episode.started_at)}']"
+           )
+
+    refute has_element?(view, "#catalog-crossings-area-ui time")
+    refute has_element?(view, "#area-processing-area-ui")
+    refute has_element?(view, "#save-area-processing-area-ui")
+
+    assert has_element?(
+             view,
+             "#catalog-configure-processing-area-ui[href='/cameras?camera_id=area-ui']"
+           )
+
+    # The old catalog mutation must no longer change processing settings.
+    render_hook(view, "save_area_processing", %{
+      id: camera.id,
+      area_processing: %{capture_enabled: false}
+    })
+
+    assert Sentinel.DetectionZones.get_zone_set(camera.id).capture_enabled
+  end
 end

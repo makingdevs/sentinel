@@ -22,6 +22,9 @@ defmodule SentinelWeb.CameraCatalogLive do
   defp subscribe(false), do: :ok
 
   defp subscribe(true) do
+    Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_capture_status")
+    Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_capture_settings")
+    Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_captures")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_status")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_events")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "camera_catalog")
@@ -33,6 +36,18 @@ defmodule SentinelWeb.CameraCatalogLive do
     Process.send_after(self(), :refresh_catalog, 15_000)
     {:noreply, refresh(socket)}
   end
+
+  def handle_info({:area_status, _id, _status}, socket), do: {:noreply, refresh(socket)}
+  def handle_info({:area_settings_changed, _id}, socket), do: {:noreply, refresh(socket)}
+
+  def handle_info({:area_capture, :failed, _id}, socket),
+    do:
+      {:noreply,
+       socket
+       |> put_flash(:error, "Falló el guardado de una captura de área; revisa el almacenamiento.")
+       |> refresh()}
+
+  def handle_info({:area_capture, _, _id}, socket), do: {:noreply, refresh(socket)}
 
   def handle_info({:visitor_status, _id, _status}, socket), do: {:noreply, refresh(socket)}
   def handle_info({:passage_saved, _id}, socket), do: {:noreply, refresh(socket)}
@@ -88,11 +103,11 @@ defmodule SentinelWeb.CameraCatalogLive do
         {:noreply,
          socket
          |> assign(
-           cameras: Monitoring.admin_cameras(),
            editor_open?: false,
            editing_id: nil,
            form: camera_form(%Camera{})
          )
+         |> refresh()
          |> put_flash(:info, "Canal guardado.")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -106,19 +121,42 @@ defmodule SentinelWeb.CameraCatalogLive do
 
   def handle_event("archive", %{"id" => id}, socket) do
     case Monitoring.archive_camera(id) do
-      {:ok, _} -> {:noreply, assign(socket, :cameras, Monitoring.admin_cameras())}
+      {:ok, _} -> {:noreply, refresh(socket)}
       _ -> {:noreply, put_flash(socket, :error, "No se pudo archivar el canal.")}
     end
   end
 
   def handle_event("restore", %{"id" => id}, socket) do
     case Monitoring.restore_camera(id) do
-      {:ok, _} -> {:noreply, assign(socket, :cameras, Monitoring.admin_cameras())}
+      {:ok, _} -> {:noreply, refresh(socket)}
       _ -> {:noreply, put_flash(socket, :error, "No se pudo restaurar el canal.")}
     end
   end
 
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  def processing_engine("elixir"), do: "Elixir · ONNX"
+  def processing_engine("python"), do: "Python · YOLO"
+  def processing_engine(_), do: "Sin motor"
+
   defp camera_form(camera), do: to_form(Camera.changeset(camera, %{}), as: :camera)
+
+  def area_text(%{area_enabled: false}), do: "Deshabilitado"
+  def area_text(%{area_status: :no_areas}), do: "Sin áreas habilitadas"
+  def area_text(%{area_status: :capacity}), do: "Sin capacidad"
+  def area_text(%{area_status: :error}), do: "Sin conexión"
+  def area_text(%{area_status: :loading}), do: "Conectando"
+  def area_text(%{area_status: :saturated}), do: "Saturado"
+  def area_text(%{area_status: :active, area_last_capture: nil}), do: "Procesando · sin capturas"
+  def area_text(%{area_status: :active}), do: "Procesando áreas"
+  def area_text(_), do: "Habilitado · pendiente de iniciar"
+
+  def area_badge_class(entry),
+    do:
+      counting_badge_class(%{
+        counting_enabled: entry.area_enabled,
+        counting_status: entry.area_status
+      })
 
   def counting_text(%{counting_enabled: false}), do: "Deshabilitado"
   def counting_text(%{counting_status: :capacity}), do: "Sin capacidad"

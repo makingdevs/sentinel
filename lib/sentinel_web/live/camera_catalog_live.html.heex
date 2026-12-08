@@ -80,8 +80,15 @@
               <span id={"catalog-branch-#{entry.camera.id}"} class="text-sm text-slate-300">{entry.camera.branch}</span>
               <span class="text-xs font-normal text-slate-400">{entry.camera.id}</span>
             </p>
-            <p class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <p
+              id={"catalog-crossings-#{entry.camera.id}"}
+              class="flex flex-wrap items-center gap-2 text-xs text-slate-500"
+            >
+              <span class="font-medium text-slate-300">Cruces</span>
               <span class={counting_badge_class(entry)}>{counting_text(entry)}</span>
+              <span :if={entry.counting_enabled} class="text-slate-400">{processing_engine(
+                entry.counting_engine
+              )}</span>
               <span :if={entry.last_capture}>
                 Última captura
                 <time
@@ -93,6 +100,25 @@
               </span>
               <span :if={!entry.last_capture}>Sin captura persistida</span>
             </p>
+            <p
+              id={"catalog-areas-#{entry.camera.id}"}
+              class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500"
+            >
+              <span class="font-medium text-slate-300">Áreas</span>
+              <span class={area_badge_class(entry)}>{area_text(entry)}</span>
+              <span :if={entry.area_enabled} class="text-slate-400">{processing_engine(
+                entry.area_config.capture_engine
+              )}</span>
+              <span>{entry.area_count} áreas habilitadas</span>
+              <span :if={entry.area_last_capture}>
+                Última captura
+                <time
+                  datetime={DateTime.to_iso8601(entry.area_last_capture)}
+                  title={LocalTime.format(entry.area_last_capture) <> " CST"}
+                >{LocalTime.relative(entry.area_last_capture, @now)}</time>
+              </span>
+              <span :if={!entry.area_last_capture}>Sin captura de área persistida</span>
+            </p>
             <p class="text-sm text-slate-400">
               Principal {if "principal" in entry.sources,
                 do: "configurada",
@@ -103,7 +129,13 @@
           </div>
           <span :if={entry.camera.archived_at} class="text-xs text-amber-300">Archivada</span>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
+          <.link
+            :if={!entry.camera.archived_at}
+            id={"catalog-configure-processing-#{entry.camera.id}"}
+            navigate={~p"/cameras?#{%{camera_id: entry.camera.id}}"}
+            class="rounded-lg border border-teal-300/20 px-3 py-2 text-sm text-teal-200 transition hover:bg-teal-300/10"
+          >Configurar procesamiento</.link>
           <button
             :if={!entry.camera.archived_at}
             id={"edit-camera-#{entry.camera.id}"}

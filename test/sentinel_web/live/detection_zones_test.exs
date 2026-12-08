@@ -117,11 +117,12 @@ defmodule SentinelWeb.DetectionZonesTest do
     refute has_element?(view, "#configure-zones-division-1")
 
     for event <-
-          ~w(configure-zones reload-zones close-zones add-zone select-zone delete-zone validate-zone zone-geometry zone-add-point zone-undo save-zones) do
+          ~w(configure-zones reload-zones close-zones add-zone select-zone delete-zone validate-zone zone-geometry zone-add-point zone-undo save-zones save-area-processing) do
       render_hook(view, event, %{
         id: "division-1",
         key: Ecto.UUID.generate(),
         zone: %{name: "forged"},
+        area_processing: %{capture_enabled: true, capture_engine: "python"},
         vertices: []
       })
     end
@@ -147,5 +148,93 @@ defmodule SentinelWeb.DetectionZonesTest do
     render_hook(view, "validate-zone", %{id: "division-1", key: key, zone: %{classes: [""]}})
     view |> element("#save-zones-division-1") |> render_click()
     assert DetectionZones.get_zone_set("division-1").id == nil
+  end
+
+  test "area processing is configured in cameras and preserves a polygon draft and the player", %{
+    conn: conn
+  } do
+    set =
+      Sentinel.AreaCaptureFixtures.enabled_area_fixture("division-1", %{capture_enabled: false})
+
+    zone = hd(set.zones)
+    {:ok, view, _} = live(conn, ~p"/cameras")
+    add(view, "division-1")
+    open(view, "division-1")
+    assert has_element?(view, "#area-processing-division-1")
+    view |> form("#zone-#{zone.id}", zone: %{name: "Nombre pendiente"}) |> render_change()
+
+    view
+    |> form("#area-processing-division-1",
+      area_processing: %{capture_enabled: true, capture_engine: "python"}
+    )
+    |> render_submit()
+
+    saved = DetectionZones.get_zone_set("division-1")
+    assert saved.capture_enabled
+    assert saved.capture_engine == "python"
+    assert has_element?(view, "#zone-#{zone.id}_name[value='Nombre pendiente']")
+    assert has_element?(view, "#area-processing-division-1 select option[value=python][selected]")
+    refute has_element?(view, "#save-zones-division-1[disabled]")
+    assert has_element?(view, "#player-division-1-secundaria-0")
+    view |> element("#save-zones-division-1") |> render_click()
+    assert hd(DetectionZones.get_zone_set("division-1").zones).name == "Nombre pendiente"
+
+    view
+    |> form("#area-processing-division-1", area_processing: %{capture_enabled: false})
+    |> render_submit()
+
+    refute DetectionZones.get_zone_set("division-1").capture_enabled
+  end
+
+  test "processing errors appear in the area panel and unselected cameras cannot be mutated", %{
+    conn: conn
+  } do
+    {:ok, view, _} = live(conn, ~p"/cameras")
+
+    render_hook(view, "save-area-processing", %{
+      id: "division-2",
+      area_processing: %{capture_enabled: true}
+    })
+
+    assert DetectionZones.get_zone_set("division-2").id == nil
+    add(view, "division-1")
+    open(view, "division-1")
+
+    view
+    |> form("#area-processing-division-1", area_processing: %{capture_enabled: true})
+    |> render_submit()
+
+    assert has_element?(
+             view,
+             "#area-processing-division-1 p",
+             "configura y habilita al menos un área"
+           )
+
+    refute DetectionZones.get_zone_set("division-1").capture_enabled
+  end
+
+  test "saving processing cannot authorize an outdated polygon draft to overwrite another editor",
+       %{conn: conn} do
+    set =
+      Sentinel.AreaCaptureFixtures.enabled_area_fixture("division-1", %{capture_enabled: false})
+
+    {:ok, view, _} = live(conn, ~p"/cameras")
+    add(view, "division-1")
+    open(view, "division-1")
+    zone = hd(set.zones)
+    params = DetectionZones.zone_params(zone) |> Map.put("name", "Guardado por otra sesión")
+
+    {:ok, _} =
+      DetectionZones.save_zone_set("division-1", set, %{
+        "revision" => to_string(set.revision),
+        "zones" => [params]
+      })
+
+    view
+    |> form("#area-processing-division-1", area_processing: %{capture_enabled: true})
+    |> render_submit()
+
+    assert has_element?(view, "#save-zones-division-1[disabled]")
+    assert hd(DetectionZones.get_zone_set("division-1").zones).name == "Guardado por otra sesión"
   end
 end

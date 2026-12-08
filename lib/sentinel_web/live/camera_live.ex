@@ -28,6 +28,12 @@ defmodule SentinelWeb.CameraLive do
   end
 
   @impl true
+  def handle_params(%{"camera_id" => id}, _uri, socket) when is_binary(id),
+    do: handle_event("add", %{"selection" => %{"camera_id" => id}}, socket)
+
+  def handle_params(_, _uri, socket), do: {:noreply, socket}
+
+  @impl true
   def handle_event("add", %{"selection" => %{"camera_id" => id}}, socket) do
     cond do
       Map.has_key?(socket.assigns.selected, id) ->
@@ -45,6 +51,7 @@ defmodule SentinelWeb.CameraLive do
               generation: 0,
               url: url,
               engine: "off",
+              area_processing_form: nil,
               zones_editor: nil,
               zones_open?: false,
               zones_loading: nil,
@@ -214,7 +221,13 @@ defmodule SentinelWeb.CameraLive do
     case Map.fetch(socket.assigns.selected, id) do
       {:ok, card} ->
         {:noreply,
-         put_card(socket, %{card | zones_editor: nil, zones_open?: false, zones_loading: nil})}
+         put_card(socket, %{
+           card
+           | zones_editor: nil,
+             zones_open?: false,
+             zones_loading: nil,
+             area_processing_form: nil
+         })}
 
       _ ->
         {:noreply, camera_error(socket)}
@@ -318,6 +331,55 @@ defmodule SentinelWeb.CameraLive do
     end
   end
 
+  def handle_event(
+        "save-area-processing",
+        %{"id" => id, "area_processing" => attrs},
+        %{assigns: %{visitor_access?: true}} = socket
+      )
+      when is_map(attrs) do
+    with {:ok, %{zones_open?: true, zones_loading: nil, zones_editor: editor} = card}
+         when not is_nil(editor) <- Map.fetch(socket.assigns.selected, id) do
+      case DetectionZones.configure_capture(id, attrs) do
+        {:ok, saved} ->
+          # Advancing only our own revision preserves a polygon draft without
+          # allowing it to overwrite a concurrent save from another editor.
+          editor =
+            if not editor.conflict? and editor.base.revision == saved.revision - 1 do
+              %{editor | base: saved}
+            else
+              %{
+                editor
+                | conflict?: true,
+                  message:
+                    "La configuración compartida cambió. Tu borrador se conserva; recarga antes de guardar."
+              }
+            end
+
+          {:noreply,
+           socket
+           |> put_card(%{
+             card
+             | zones_editor: editor,
+               area_processing_form: area_processing_form(saved)
+           })
+           |> put_flash(:info, "Procesamiento de áreas actualizado; continúa sin espectadores.")}
+
+        {:error, %Ecto.Changeset{} = cs} ->
+          {:noreply,
+           put_card(socket, %{
+             card
+             | area_processing_form:
+                 to_form(cs, as: :area_processing, id: "area-processing-#{id}")
+           })}
+
+        {:error, _} ->
+          {:noreply, camera_error(socket)}
+      end
+    else
+      _ -> {:noreply, camera_error(socket)}
+    end
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, camera_error(socket)}
 
   @impl true
@@ -391,7 +453,12 @@ defmodule SentinelWeb.CameraLive do
     case Map.fetch(socket.assigns.selected, id) do
       {:ok, %{zones_loading: ^token} = card} ->
         {:noreply,
-         put_card(socket, %{card | zones_editor: ZoneEditor.new(base), zones_loading: nil})}
+         put_card(socket, %{
+           card
+           | zones_editor: ZoneEditor.new(base),
+             zones_loading: nil,
+             area_processing_form: area_processing_form(base)
+         })}
 
       _ ->
         {:noreply, socket}
@@ -419,7 +486,8 @@ defmodule SentinelWeb.CameraLive do
      socket
      |> put_card(%{
        card
-       | zones_loading: token,
+       | area_processing_form: nil,
+         zones_loading: token,
          zones_open?: true,
          counting_form: nil,
          counting_rule: nil
@@ -456,6 +524,12 @@ defmodule SentinelWeb.CameraLive do
 
   defp refresh_counting(id) do
     send_update(CountingStatusComponent, id: "counting-indicators-#{id}", camera_id: id)
+  end
+
+  defp area_processing_form(set) do
+    set
+    |> DetectionZones.ZoneSet.capture_changeset(%{})
+    |> to_form(as: :area_processing, id: "area-processing-#{set.camera_id}")
   end
 
   defp put_counting_form(socket, card, changeset) do

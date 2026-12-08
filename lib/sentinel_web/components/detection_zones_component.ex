@@ -11,14 +11,14 @@ defmodule SentinelWeb.DetectionZonesComponent do
         <p class="text-sm font-medium text-slate-200">Áreas de presencia</p>
         <p class="mt-2 text-xs leading-5 text-slate-400">
           Hasta 8 áreas, 3–12 vértices. Se evalúa el centro de cada caja, incluido el borde.
-          El conteo es instantáneo y compartido, con el retraso del video; no guarda historial ni alertas.
+          El overlay muestra la presencia del video. Para guardar episodios continuamente, habilita aquí el procesamiento de áreas sin espectadores.
         </p>
         <p
           :if={@camera.engine == "off"}
           id={"zones-engine-off-#{@camera.id}"}
           class="mt-2 text-xs text-amber-300"
         >
-          Activa la detección para evaluar áreas.
+          Activa la detección del reproductor para ver el overlay. El procesamiento de áreas en segundo plano se configura aquí y usa su propio motor.
         </p>
         <p
           id={"zones-status-#{@camera.id}"}
@@ -193,6 +193,39 @@ defmodule SentinelWeb.DetectionZonesComponent do
             class="rounded-lg px-3 py-2 text-sm text-amber-300 hover:bg-amber-300/10"
           >Descartar borrador y recargar</button>
         </div>
+        <.form
+          :if={@camera.area_processing_form}
+          for={@camera.area_processing_form}
+          id={"area-processing-#{@camera.id}"}
+          phx-submit="save-area-processing"
+          phx-value-id={@camera.id}
+          class="mt-5 space-y-4 rounded-xl border border-teal-300/20 bg-teal-300/5 p-4"
+        >
+          <div>
+            <h3 class="text-sm font-medium text-teal-100">Procesamiento continuo de áreas</h3>
+            <p class="mt-1 text-xs leading-5 text-slate-400">
+              Guarda primero las áreas dibujadas. Este proceso usa el canal secundario y continúa aunque cierres las pantallas; es independiente del conteo de cruces y del motor del reproductor.
+            </p>
+          </div>
+          <.input
+            field={@camera.area_processing_form[:capture_enabled]}
+            type="checkbox"
+            label="Procesar áreas sin espectadores"
+            class="size-4 rounded border-slate-600 accent-teal-300"
+          />
+          <.input
+            field={@camera.area_processing_form[:capture_engine]}
+            type="select"
+            label="Motor de áreas"
+            options={[{"Elixir · ONNX", "elixir"}, {"Python · YOLO", "python"}]}
+            class="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+          />
+          <button
+            id={"save-area-processing-#{@camera.id}"}
+            phx-disable-with="Guardando…"
+            class="rounded-lg bg-teal-300 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-teal-200"
+          >Guardar procesamiento de áreas</button>
+        </.form>
       </div>
       <button
         id={"close-zones-#{@camera.id}"}

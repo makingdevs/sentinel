@@ -122,6 +122,14 @@ defmodule SentinelWeb.CameraLiveTest do
     refute has_element?(view, "#player-division-1-principal-1")
   end
 
+  test "catalog configuration link selects the requested camera", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/cameras?camera_id=division-1")
+    assert has_element?(view, "#cameras-division-1")
+    assert has_element?(view, "#configure-counting-division-1")
+    assert has_element?(view, "#configure-zones-division-1")
+    assert has_element?(view, "#camera-count", "1 / 8")
+  end
+
   defp add(view, id) do
     view |> form("#camera-selection-form", selection: %{camera_id: id}) |> render_submit()
   end
