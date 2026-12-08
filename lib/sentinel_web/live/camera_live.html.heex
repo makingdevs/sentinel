@@ -12,6 +12,12 @@
       >Historial de cruces</.link>
       <.link
         :if={@visitor_access?}
+        id="area-capture-history"
+        href={~p"/area-captures"}
+        class="rounded-lg px-4 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"
+      >Capturas por área</.link>
+      <.link
+        :if={@visitor_access?}
         id="camera-catalog"
         navigate={~p"/cameras/catalog"}
         class="rounded-lg px-4 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"

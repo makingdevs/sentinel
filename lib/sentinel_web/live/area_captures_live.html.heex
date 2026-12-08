@@ -1,0 +1,221 @@
+<Layouts.app flash={@flash} current_scope={@current_scope} wide>
+  <header class="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-6">
+    <div>
+      <p class="text-xs uppercase tracking-[0.2em] text-teal-300">Sentinel · Presencia</p>
+      <h1 class="mt-2 text-3xl font-semibold tracking-tight">Capturas por área</h1>
+      <p class="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
+        Una imagen por episodio de ocupación. El cierre requiere ausencia válida sostenida. Las interrupciones de datos mantienen el episodio abierto. Horario de Ciudad de México (CST).
+      </p>
+    </div>
+    <nav class="flex gap-2" aria-label="Historiales">
+      <.link
+        id="area-back-cameras"
+        navigate={~p"/cameras"}
+        class="rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/5"
+      >Cámaras</.link>
+      <.link
+        id="area-crossings"
+        navigate={~p"/visitors"}
+        class="rounded-lg px-4 py-2 text-sm text-teal-200 transition hover:bg-teal-300/10"
+      >Historial de cruces</.link>
+    </nav>
+  </header>
+  <.form
+    for={@form}
+    id="area-capture-filters"
+    phx-submit="filter"
+    class="mb-7 grid gap-4 rounded-2xl border border-white/10 bg-slate-900/70 p-5 sm:grid-cols-2 lg:grid-cols-5"
+  >
+    <.input field={@form[:from]} type="date" label="Desde" />
+    <.input field={@form[:until]} type="date" label="Hasta" />
+    <.input field={@form[:camera_id]} type="select" label="Cámara" options={@camera_options} />
+    <.input
+      field={@form[:zone_id]}
+      type="select"
+      label="Área histórica"
+      options={@zone_options}
+    />
+    <button
+      id="area-apply-filters"
+      type="submit"
+      phx-disable-with="Consultando…"
+      class="self-end rounded-lg bg-teal-300 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-teal-200"
+    >Consultar</button>
+  </.form>
+  <div class="mb-5 flex items-center justify-between gap-3 text-sm">
+    <p id="area-total" class="text-slate-400">{@total} episodios · página {@page}</p>
+    <p :if={@loading?} id="area-loading" role="status" class="text-teal-200">
+      Cargando capturas…
+    </p>
+  </div>
+  <div
+    :if={@query_error?}
+    id="area-query-error"
+    role="alert"
+    class="mb-5 rounded-xl border border-amber-300/30 p-4 text-amber-200"
+  >
+    No fue posible consultar el historial.
+    <button id="area-retry" phx-click="retry" class="ml-3 underline">Reintentar</button>
+  </div>
+  <section
+    id="area-captures"
+    phx-update="stream"
+    class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+    aria-label="Episodios de presencia"
+  >
+    <p
+      id="area-empty"
+      class="hidden rounded-2xl border border-dashed border-white/15 px-6 py-16 text-center text-slate-400 only:block sm:col-span-2 xl:col-span-3 2xl:col-span-4"
+    >
+      Sin capturas para estos filtros. Habilita el procesamiento de áreas desde Configurar áreas en la pantalla de cámaras para guardar nuevos episodios.
+    </p>
+    <article
+      :for={{dom_id, episode} <- @streams.episodes}
+      id={dom_id}
+      class="overflow-hidden rounded-2xl border border-white/10 bg-slate-900 transition hover:-translate-y-0.5 hover:border-teal-300/40"
+    >
+      <.link
+        patch={history_path(Map.put(@params, "page", @page), episode.id)}
+        id={"area-open-#{episode.id}"}
+        class="block focus-visible:outline-2 focus-visible:outline-teal-300"
+      >
+        <div
+          id={"area-image-#{episode.id}"}
+          phx-hook="SnapshotImage"
+          phx-update="ignore"
+          class="relative aspect-video bg-black"
+        >
+          <p
+            data-image-status
+            role="status"
+            class="absolute inset-0 flex items-center justify-center text-sm text-slate-400"
+          >
+            Cargando imagen…
+          </p>
+          <img
+            src={~p"/area-captures/#{episode.id}/snapshot"}
+            alt={"Presencia en #{episode.zone_name}"}
+            loading="lazy"
+            class="absolute h-full w-full object-contain"
+          />
+        </div>
+        <div class="space-y-2 p-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="truncate font-semibold">{episode.zone_name}</h2>
+            <span class={[
+              "shrink-0 rounded-full px-2 py-1 text-[11px] font-medium",
+              if(episode.ended_at,
+                do: "bg-slate-800 text-slate-400",
+                else: "bg-teal-300/10 text-teal-200"
+              )
+            ]}>{if episode.ended_at, do: "Cerrado", else: "Abierto"}</span>
+          </div>
+          <p class="truncate text-xs text-slate-400">
+            {camera_name(@camera_names, episode.camera_id)}
+          </p>
+          <p class="text-sm tabular-nums text-slate-300">
+            {LocalTime.format(episode.started_at)}
+          </p>
+          <p class="text-xs text-slate-400">{count_label(episode.counts)}</p>
+        </div>
+      </.link>
+    </article>
+  </section>
+  <nav
+    id="area-pagination"
+    class="mt-7 flex items-center justify-end gap-3"
+    aria-label="Páginas de capturas"
+  >
+    <.link
+      :if={@page > 1}
+      id="area-previous"
+      patch={page_path(@params, @page - 1)}
+      class="rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/5"
+    >Anterior</.link>
+    <.link
+      :if={@page * 24 < @total and @page < 10_000}
+      id="area-next"
+      patch={page_path(@params, @page + 1)}
+      class="rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/5"
+    >Siguiente</.link>
+  </nav>
+  <.modal
+    :if={@selected_id}
+    id="area-viewer"
+    title="Captura por área"
+    on_cancel={JS.patch(history_path(Map.put(@params, "page", @page)))}
+    fullscreen
+  >
+    <section id="area-detail" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+      <.link
+        id="area-close-detail"
+        patch={history_path(Map.put(@params, "page", @page))}
+        class="text-sm text-teal-200"
+      >Volver al historial</.link>
+      <%= cond do %>
+        <% @episode -> %>
+          <h2 class="text-xl font-semibold">{@episode.zone_name}</h2>
+          <p class="text-sm text-slate-400">
+            {camera_name(@camera_names, @episode.camera_id)} · revisión {@episode.zone_revision}
+          </p>
+          <div
+            id={"area-detail-image-#{@episode.id}"}
+            phx-hook="SnapshotImage"
+            phx-update="ignore"
+            class="relative min-h-60 flex-1 bg-black"
+          >
+            <p
+              data-image-status
+              role="status"
+              class="absolute inset-0 flex items-center justify-center text-slate-400"
+            >
+              Cargando imagen…
+            </p>
+            <img
+              src={~p"/area-captures/#{@episode.id}/snapshot"}
+              alt={"Presencia en #{@episode.zone_name}"}
+              class="absolute h-full w-full object-contain"
+            />
+          </div>
+          <dl id="area-detail-metadata" class="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <dt class="text-slate-400">Inicio</dt><dd>
+                {LocalTime.format(@episode.started_at)} CST
+              </dd>
+            </div>
+            <div>
+              <dt class="text-slate-400">Fin</dt><dd>
+                {if @episode.ended_at,
+                  do: LocalTime.format(@episode.ended_at) <> " CST",
+                  else: "Abierto · pendiente de ausencia confirmada"}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-slate-400">Duración {if !@episode.ended_at, do: "hasta ahora"}</dt><dd>
+                {LocalTime.duration(@episode.started_at, @episode.ended_at || @now)}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-slate-400">Última presencia válida</dt><dd>
+                {LocalTime.format(@episode.last_seen_at)} CST
+              </dd>
+            </div>
+            <div>
+              <dt class="text-slate-400">Conteos al capturar</dt><dd>
+                {count_label(@episode.counts)}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-slate-400">Imagen del stream</dt><dd>
+                {@episode.width} × {@episode.height} · {@episode.quality} · {@episode.engine}
+              </dd>
+            </div>
+          </dl>
+        <% @loading? -> %>
+          <p id="area-detail-loading" role="status">Cargando episodio…</p>
+        <% true -> %>
+          <p id="area-detail-missing" role="status">Captura no disponible.</p>
+      <% end %>
+    </section>
+  </.modal>
+</Layouts.app>
