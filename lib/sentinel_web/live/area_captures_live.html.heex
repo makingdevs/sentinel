@@ -42,6 +42,109 @@
       class="self-end rounded-lg bg-teal-300 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-teal-200"
     >Consultar</button>
   </.form>
+  <section
+    :if={@bin_count > 0}
+    id="area-timeline"
+    class="mb-7 rounded-2xl border border-white/10 bg-slate-900 p-4 sm:p-6"
+    aria-label="Actividad temporal de capturas por área"
+  >
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="font-semibold">Actividad de capturas</h2>
+        <p id="area-timeline-summary" class="mt-1 text-xs leading-5 text-slate-400">
+          {capture_count(@activity_total)} en el rango · intervalos de {interval_label(
+            @interval_seconds
+          )} · CST
+        </p>
+      </div>
+      <button
+        :if={@selection}
+        id="area-reset-selection"
+        phx-click="reset-area-selection"
+        class="rounded-lg border border-teal-300/30 px-3 py-2 text-sm text-teal-200 transition hover:bg-teal-300/10"
+      >Ver todo el rango</button>
+    </div>
+    <div class="mt-6 overflow-x-auto pb-2">
+      <fieldset
+        disabled={@loading?}
+        aria-busy={to_string(@loading?)}
+        class="min-w-[720px] border-0 p-0"
+      >
+        <div
+          id="area-density"
+          phx-update="stream"
+          class="grid h-40 min-w-[720px] items-end gap-px sm:h-52"
+          style={"grid-template-columns: repeat(#{@bin_count}, minmax(0, 1fr))"}
+          role="group"
+          aria-label="Selecciona un intervalo para consultar sus capturas"
+        >
+          <button
+            :for={{dom_id, bin} <- @streams.timeline_bins}
+            id={dom_id}
+            phx-click="select-area-bin"
+            phx-value-id={bin.id}
+            disabled={bin.count == 0}
+            aria-label={bin_description(bin, @camera_names)}
+            title={bin_description(bin, @camera_names)}
+            aria-pressed={to_string(selected_bin?(@selection, bin.id))}
+            style={"height: #{bin.count * 100 / @peak}%"}
+            class={[
+              "min-h-1 rounded-t-sm transition hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-200 disabled:cursor-default",
+              if(bin.count == 0, do: "bg-slate-700", else: "bg-teal-300"),
+              selected_bin?(@selection, bin.id) && "ring-2 ring-white"
+            ]}
+          >
+            <span
+              class="flex h-full w-full flex-col-reverse overflow-hidden rounded-t-sm"
+              aria-hidden="true"
+            >
+              <span
+                :for={segment <- bin.cameras}
+                style={"height: #{segment.count * 100 / bin.count}%; background-color: #{Map.get(@camera_colors, segment.camera_id, "#5eead4")}"}
+              ></span>
+            </span>
+          </button>
+        </div>
+        <div
+          id="area-timeline-axis"
+          class="mt-2 flex min-w-[720px] justify-between text-[10px] tabular-nums text-slate-500"
+        >
+          <span :for={tick <- @ticks}>{tick}</span>
+        </div>
+      </fieldset>
+    </div>
+    <ul
+      :if={@legend != []}
+      id="area-timeline-legend"
+      aria-label="Leyenda de cámaras"
+      class="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-400"
+    >
+      <li :for={{camera_id, count} <- @legend}>
+        <span
+          class="mr-1 inline-block size-2 rounded-full"
+          style={"background-color: #{Map.get(@camera_colors, camera_id, "#5eead4")}"}
+          aria-hidden="true"
+        ></span>
+        {camera_name(@camera_names, camera_id)} · {capture_count(count)}
+      </li>
+    </ul>
+    <p class="mt-3 text-xs leading-5 text-slate-500">
+      Cada captura corresponde al inicio de un episodio. Las barras no representan personas únicas ni la duración de ocupación. Las franjas grises indican intervalos sin capturas.
+    </p>
+  </section>
+  <p
+    :if={@selection_notice?}
+    id="area-selection-notice"
+    role="status"
+    class="mb-4 text-sm text-amber-200"
+  >
+    El intervalo seleccionado no es válido. Se muestra todo el rango.
+  </p>
+  <p :if={@selection} id="area-selected-interval" class="mb-4 text-sm text-teal-200">
+    Mostrando capturas de {LocalTime.format(@selection.from)} a {LocalTime.format(
+      @selection.until
+    )} CST.
+  </p>
   <div class="mb-5 flex items-center justify-between gap-3 text-sm">
     <p id="area-total" class="text-slate-400">{@total} episodios · página {@page}</p>
     <p :if={@loading?} id="area-loading" role="status" class="text-teal-200">

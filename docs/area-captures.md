@@ -12,6 +12,24 @@ la última presencia; el JPEG y el nombre/revisión originales permanecen intact
 Si la cola está llena se intenta admitir otro frame ocupado en la siguiente
 observación. Una imagen admitida no cambia durante los tres intentos de escritura.
 
+## Gráfica temporal del historial
+
+El historial incluye una gráfica de capturas por intervalo, con colores y leyenda
+por cámara, respetando las fechas y los filtros de cámara/área histórica. Cada
+captura cuenta en el inicio del episodio (`started_at`); un episodio abierto no
+se repite en cada intervalo. La gráfica no mide personas únicas ni ocupación
+acumulada.
+
+Para un día se usan bloques de cinco minutos en horario CST. Los rangos mayores
+ajustan el intervalo para mostrar como máximo 288 barras, independientemente de
+la cantidad de capturas. La agregación ocurre en PostgreSQL antes de paginar.
+
+Seleccionar una barra filtra la galería a ese intervalo. La selección viaja en
+la URL, se conserva al paginar y abrir/cerrar un detalle y se puede quitar con
+«Ver todo el rango». Cambiar los filtros de fechas/cámara/área inicia una selección
+nueva. Las franjas grises corresponden a intervalos sin capturas, no a una prueba
+de ausencia de personas ni de funcionamiento del detector.
+
 ## Ausencia y fuentes
 
 El cierre requiere 10 segundos de observaciones vacías válidas consecutivas.
