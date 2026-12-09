@@ -5,14 +5,24 @@ defmodule Sentinel.Detection.Drawer do
   def_input_pad(:input, accepted_format: %Membrane.RawVideo{pixel_format: :RGB})
   def_output_pad(:output, accepted_format: %Membrane.RawVideo{pixel_format: :RGB})
 
-  @impl true
-  def handle_init(_ctx, _opts),
-    do:
-      {[],
-       %{objects: nil, zones: nil, overlay: nil, format: nil, capture_marker: nil, capture_gap: 0}}
+  def_options(capture_only: [spec: boolean(), default: false])
 
   @impl true
-  def handle_stream_format(:input, format, _ctx, _state) do
+  def handle_init(_ctx, opts),
+    do:
+      {[],
+       %{
+         objects: nil,
+         zones: nil,
+         overlay: nil,
+         format: nil,
+         capture_marker: nil,
+         capture_gap: 0,
+         capture_only: Map.get(opts, :capture_only, false)
+       }}
+
+  @impl true
+  def handle_stream_format(:input, format, _ctx, state) do
     {[stream_format: {:output, format}],
      %{
        objects: nil,
@@ -20,25 +30,44 @@ defmodule Sentinel.Detection.Drawer do
        overlay: nil,
        format: format,
        capture_marker: nil,
-       capture_gap: 0
+       capture_gap: 0,
+       capture_only: Map.get(state, :capture_only, false)
      }}
   end
 
   @impl true
   def handle_buffer(:input, buffer, _ctx, state) do
-    objects = Map.get(buffer.metadata, :detected_objects, [])
+    packet = Map.get(buffer.metadata, :area_capture)
 
-    {payload, state} =
-      render(buffer.payload, objects, Map.get(buffer.metadata, :detection_zones), state)
+    if skip_render?(state, packet) do
+      {[buffer: {:output, buffer}], state}
+    else
+      objects = Map.get(buffer.metadata, :detected_objects, [])
 
-    state = capture(Map.get(buffer.metadata, :area_capture), payload, state)
-    {[buffer: {:output, %{buffer | payload: payload}}], state}
+      {payload, state} =
+        render(buffer.payload, objects, Map.get(buffer.metadata, :detection_zones), state)
+
+      state = capture(packet, payload, state)
+      {[buffer: {:output, %{buffer | payload: payload}}], state}
+    end
   end
+
+  # The autonomous sink discards output; viewers still need every frame drawn.
+  # Only successful writer admission advances the marker, so rejected frames retry.
+  defp skip_render?(%{capture_only: true}, nil), do: true
+
+  defp skip_render?(%{capture_only: true} = state, packet),
+    do: capture_marker(packet) == state.capture_marker
+
+  defp skip_render?(_, _), do: false
+
+  defp capture_marker(packet),
+    do: {packet.source, packet.revision, packet.epoch, packet.observation}
 
   defp capture(nil, _payload, state), do: state
 
   defp capture(packet, payload, state) do
-    marker = {packet.source, packet.revision, packet.epoch, packet.observation}
+    marker = capture_marker(packet)
 
     if marker == state.capture_marker do
       state

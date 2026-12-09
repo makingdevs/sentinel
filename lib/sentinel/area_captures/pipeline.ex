@@ -40,7 +40,7 @@ defmodule Sentinel.AreaCaptures.Pipeline do
             generation: state.generation
           })
           |> via_in(:input, auto_demand_size: 1)
-          |> child(:drawer, Sentinel.Detection.Drawer)
+          |> child(:drawer, %Sentinel.Detection.Drawer{capture_only: true})
           |> via_in(:input, auto_demand_size: 1)
           |> child(:discard, Sentinel.AreaCaptures.Sink)
 

@@ -55,7 +55,8 @@ defmodule Sentinel.AreaCaptures.IntegrationTest do
     {actions, _} = Filter.handle_buffer(:input, input, %{}, filter)
     tagged = actions |> Keyword.fetch!(:buffer) |> elem(1)
     assert tagged.metadata.area_capture.camera_id == packet.camera_id
-    {_, drawer} = Drawer.handle_stream_format(:input, format, %{}, %{})
+    {_, drawer} = Drawer.handle_init(%{}, %Drawer{capture_only: true})
+    {_, drawer} = Drawer.handle_stream_format(:input, format, %{}, drawer)
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_captures")
     {[buffer: {:output, annotated}], drawer} = Drawer.handle_buffer(:input, tagged, %{}, drawer)
     assert annotated.payload != input.payload
@@ -64,7 +65,11 @@ defmodule Sentinel.AreaCaptures.IntegrationTest do
     episode = AreaCaptures.get_episode(id)
     {:ok, path} = Storage.path(episode.snapshot_key)
     assert {:ok, <<255, 216, _::binary>>} = File.read(path)
-    {_, _} = Drawer.handle_buffer(:input, tagged, %{}, drawer)
+    {[buffer: {:output, duplicate}], drawer} = Drawer.handle_buffer(:input, tagged, %{}, drawer)
+    assert duplicate.payload == tagged.payload
+    changed = put_in(tagged.metadata.area_capture.epoch, {99, 0})
+    {[buffer: {:output, fresh}], _} = Drawer.handle_buffer(:input, changed, %{}, drawer)
+    assert fresh.payload != tagged.payload
     _ = :sys.get_state(Process.whereis(Writer))
     assert AreaCaptures.count_episodes() == 1
   end

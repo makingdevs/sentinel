@@ -160,6 +160,33 @@ La prueba con cámara física y el ensayo de backup/restore son comprobaciones
 operativas pendientes en el ambiente de destino; las pruebas automatizadas usan
 frames RGB y PostgreSQL local, sin exponer cámaras ni activar producción.
 
+## CPU del procesamiento autónomo
+
+El modo se aplica al crear el pipeline; reiniciar la aplicación para actualizar
+los procesos de áreas que ya estaban activos. No requiere migración.
+
+El pipeline de áreas usa el drawer en modo `capture_only`: si la observación ya
+fue admitida por el writer, o ese pipeline no es la fuente de capturas, entrega
+el frame al descarte sin convertirlo ni componer el overlay. Una observación
+nueva —incluido un cambio de epoch o el primer «sin datos»— sigue la ruta normal.
+El marcador avanza sólo al admitir el frame: la saturación conserva el reintento
+y la ruptura de continuidad. Los reproductores mantienen el dibujo de cada frame.
+
+La optimización no baja los FPS de inferencia, no modifica la imagen admitida y
+conserva confirmación de aumentos/ausencia. La medición aislada a 640×480 dio
+15,65 ms por callback duplicado antes y 0,000068 ms después en modo captura;
+la ruta de reproducción siguió componiendo (17,45 ms en la segunda ejecución).
+Son tiempos de esa etapa en una VM aislada con `MIX_ENV=prod`, no una reducción
+medida del CPU total ni una prueba con cámaras. Reproducir con
+`scripts/benchmark_area_drawer.exs`; el script explica la reutilización de las
+librerías compiladas y no inicia la aplicación ni accede a la base de datos.
+
+Quedan como oportunidades separadas compartir decodificación/inferencia cuando
+áreas y cruces usan la misma fuente y motor, y reducir el costo antes del paso a
+RGB. La implementación actual mantiene pipelines independientes. Bajar sin más
+a 1 FPS no es equivalente: las observaciones admiten huecos de hasta 500 ms y
+una reducción así podría impedir confirmar llegadas o ausencias.
+
 ## Métricas, capacidad y recuperación
 
 No hay pruning, expiración ni borrado automático de áreas. La tarea de retención
