@@ -2,7 +2,7 @@ defmodule SentinelWeb.CameraCatalogLive do
   use SentinelWeb, :live_view
 
   alias Sentinel.{LocalTime, Monitoring}
-  alias Sentinel.Monitoring.Camera
+  alias Sentinel.Monitoring.{Camera, ProcessingSummary}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -26,6 +26,7 @@ defmodule SentinelWeb.CameraCatalogLive do
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_capture_settings")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_captures")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_status")
+    Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_rules")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_events")
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "camera_catalog")
     Process.send_after(self(), :refresh_catalog, 15_000)
@@ -50,11 +51,30 @@ defmodule SentinelWeb.CameraCatalogLive do
   def handle_info({:area_capture, _, _id}, socket), do: {:noreply, refresh(socket)}
 
   def handle_info({:visitor_status, _id, _status}, socket), do: {:noreply, refresh(socket)}
+  def handle_info({:rule_changed, _id}, socket), do: {:noreply, refresh(socket)}
   def handle_info({:passage_saved, _id}, socket), do: {:noreply, refresh(socket)}
   def handle_info({:camera_changed, _id}, socket), do: {:noreply, refresh(socket)}
 
-  defp refresh(socket),
-    do: assign(socket, cameras: Monitoring.admin_cameras(), now: DateTime.utc_now())
+  defp refresh(socket) do
+    entries = Monitoring.admin_cameras()
+
+    assign(socket,
+      cameras: entries,
+      processing_summary: ProcessingSummary.from_entries(entries),
+      now: DateTime.utc_now()
+    )
+  end
+
+  def summary_states do
+    [
+      {:active, "Procesando", "border-emerald-400/40 text-emerald-300"},
+      {:saturated, "Saturadas", "border-amber-400/40 text-amber-300"},
+      {:error, "Sin conexión", "border-rose-400/40 text-rose-300"},
+      {:capacity, "Sin capacidad", "border-orange-400/40 text-orange-300"},
+      {:loading, "Conectando", "border-sky-400/40 text-sky-300"},
+      {:pending, "Pendientes", "border-slate-400/40 text-slate-300"}
+    ]
+  end
 
   @impl true
   def handle_event("edit", %{"id" => id}, socket) do

@@ -8,6 +8,50 @@
       <.link navigate={~p"/cameras"} class="text-sm text-teal-200">Volver a cámaras</.link>
     </header>
 
+    <section
+      id="catalog-processing-summary"
+      aria-labelledby="catalog-processing-enabled"
+      aria-describedby="catalog-processing-note"
+      class="mb-6 rounded-xl border border-white/10 bg-slate-900/60 p-4"
+    >
+      <h2 id="catalog-processing-enabled" class="text-sm font-medium text-slate-200">
+        <%= if @processing_summary.enabled == 0 do %>
+          Sin cámaras con procesamiento habilitado
+        <% else %>
+          {@processing_summary.enabled} {if @processing_summary.enabled == 1,
+            do: "cámara",
+            else: "cámaras"} con procesamiento habilitado
+        <% end %>
+      </h2>
+      <dl class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div
+          :for={{state, label, accent} <- summary_states()}
+          :key={state}
+          id={"catalog-state-#{state}"}
+          class={["min-w-0 border-l-2 pl-3", accent]}
+        >
+          <dt class="text-xs font-medium">{label}</dt>
+          <dd class="mt-1">
+            <span
+              data-count="cameras"
+              class="block text-2xl font-semibold tabular-nums text-slate-100"
+            >
+              {@processing_summary.states[state].cameras}
+            </span>
+            <span class="mt-1 block text-[11px] leading-5 text-slate-400">
+              <span data-count="areas">Áreas {@processing_summary.states[state].areas}</span>
+              ·
+              <span data-count="crossings">Cruces {@processing_summary.states[state].crossings}</span>
+            </span>
+          </dd>
+        </div>
+      </dl>
+      <p id="catalog-processing-note" class="mt-3 text-xs leading-5 text-slate-400">
+        Cada indicador cuenta cámaras únicas. Los estados se solapan cuando Áreas y Cruces difieren;
+        no sumes las celdas como un total de cámaras.
+      </p>
+    </section>
+
     <button
       id="new-camera"
       phx-click="new"
@@ -135,7 +179,7 @@
             id={"catalog-configure-processing-#{entry.camera.id}"}
             navigate={~p"/cameras?#{%{camera_id: entry.camera.id}}"}
             class="rounded-lg border border-teal-300/20 px-3 py-2 text-sm text-teal-200 transition hover:bg-teal-300/10"
-          >Configurar procesamiento</.link>
+          >Configurar</.link>
           <button
             :if={!entry.camera.archived_at}
             id={"edit-camera-#{entry.camera.id}"}
