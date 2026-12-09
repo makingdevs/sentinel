@@ -38,14 +38,14 @@ defmodule Sentinel.Monitoring.RTSPSourceTest do
     assert_receive {:pipeline_error, _, :unsupported_codec}
 
     assert {[terminate: :normal], ^state} =
-             Sentinel.VisitorCounting.Pipeline.handle_child_notification(
+             Sentinel.Analytics.Pipeline.handle_child_notification(
                {:set_up_tracks, tracks},
                :source,
                %{},
                state
              )
 
-    assert_receive {:analytics_error, _, :unsupported_codec}
+    assert_receive {:shared_error, _, :unsupported_codec}
 
     assert {[terminate: :normal], ^state} =
              Sentinel.VisitorCounting.SnapshotPipeline.handle_child_notification(

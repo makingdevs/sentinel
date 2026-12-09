@@ -98,16 +98,54 @@ No se agrega ni se modifica una regla de cruces al habilitar áreas.
 
 Las configuraciones existentes no se activan automáticamente al migrar. Hace
 falta una habilitación explícita en el panel de áreas de la cámara. Desactivar el procesamiento o
-eliminar/deshabilitar todos sus polígonos detiene el proceso; no borra ni cierra
+eliminar/deshabilitar todos sus polígonos detiene el consumidor de áreas; no borra ni cierra
 por ausencia los episodios históricos. Archivar una cámara desactiva sus áreas;
 restaurarla requiere habilitarlas de nuevo. Los cambios de polígonos/motor y de
-fuente reinician el pipeline afectado sin generar una segunda foto del episodio
-que siga abierto. Un watchdog reinicia pipelines sin progreso.
+fuente reconfiguran el consumidor afectado. Cambiar sólo los polígonos no reinicia
+la inferencia que usan cruces; cambiar motor o URL puede separar o volver a unir
+el pipeline. No se genera otra foto sólo por reconfigurar un episodio abierto.
+Un watchdog reconecta consumidores sin progreso.
 
 Registry permite una única fuente de captura por cámara en el nodo. El bloqueo
 advisory y el índice parcial en PostgreSQL impiden dos episodios abiertos por
 cámara/área. Ejecutar una única instancia de ingestión por cámara; Registry no es
 un mecanismo de elección distribuida entre instalaciones independientes.
+
+## Inferencia compartida con cruces
+
+Áreas y cruces comparten automáticamente la conexión RTSP secundaria,
+decodificación H264/H265, conversión RGB de 640 px y detector cuando coinciden
+**cámara, URL exacta y motor**. Se ejecuta una inferencia y su resultado alimenta
+los dos procesadores dentro del mismo filtro, sin enviar frames RGB por PubSub.
+Dos consumidores compatibles pasan de dos pipelines/detectores a uno; esto no
+significa una reducción medida de 50% del CPU total.
+
+Cada función mantiene su habilitación, capacidad configurada, cola de escritura,
+historial y estado. Desactivar una retira sólo su consumidor; la otra continúa.
+El último consumidor libera el pipeline. URL, motor o cámara distintos conservan
+pipelines separados. Las reconexiones simultáneas usan una clave única en Registry.
+Un fallo del stream compartido puede afectar a ambos consumidores; sus controladores
+conservan backoff y watchdog propios. Los cambios de configuración invalidan
+resultados anteriores; editar áreas conserva el tracker y la sesión de cruces.
+
+Las capturas principales opcionales siguen perteneciendo al controlador de cruces;
+no se crean por habilitar áreas. Los reproductores HLS tampoco participan en esta
+compartición. Si sólo una función está activa no se elimina un segundo detector;
+se conserva la optimización anterior de no dibujar frames repetidos descartados.
+
+Reiniciar la aplicación al desplegar para instalar `Sentinel.Analytics.Supervisor`
+y renovar los pipelines existentes. No requiere migración ni cambiar las opciones
+de `/cameras`. Para compartir, elegir el mismo motor en áreas y cruces.
+`DynamicSupervisor.count_children(Sentinel.Analytics.Feeds).active` permite contar
+los feeds compartidos; los workers de `Sentinel.Detection.Supervisor` incluyen
+también los reproductores. Medir CPU con las mismas cámaras/configuración antes
+y después del reinicio: las pruebas automatizadas demuestran recursos compartidos
+y ciclos de vida, pero no sustituyen esa medición física.
+
+El ingreso secundario se registra una vez por stream en
+`[:sentinel, :analytics, :ingress]`, con bytes, cámara y canal. El evento
+`[:sentinel, :visitor_counting, :ingress]` se conserva para la fuente primaria.
+El smoke script de cruces escucha ambos sin duplicar el ingreso secundario.
 
 ## Configuración y volumen durable
 
@@ -181,9 +219,9 @@ medida del CPU total ni una prueba con cámaras. Reproducir con
 `scripts/benchmark_area_drawer.exs`; el script explica la reutilización de las
 librerías compiladas y no inicia la aplicación ni accede a la base de datos.
 
-Quedan como oportunidades separadas compartir decodificación/inferencia cuando
-áreas y cruces usan la misma fuente y motor, y reducir el costo antes del paso a
-RGB. La implementación actual mantiene pipelines independientes. Bajar sin más
+La compartición de decodificación/inferencia entre áreas y cruces ya está
+implementada según la sección anterior. Quedan como oportunidades separadas el
+costo antes del paso a RGB y la inferencia de los reproductores HLS. Bajar sin más
 a 1 FPS no es equivalente: las observaciones admiten huecos de hasta 500 ms y
 una reducción así podría impedir confirmar llegadas o ausencias.
 

@@ -14,9 +14,9 @@ Application.put_env(:sentinel, :visitor_counting,
 owner = self()
 metrics = :ets.new(:capture_smoke_ingress, [:public, :set])
 
-:telemetry.attach(
+:telemetry.attach_many(
   :capture_smoke_ingress,
-  [:sentinel, :visitor_counting, :ingress],
+  [[:sentinel, :visitor_counting, :ingress], [:sentinel, :analytics, :ingress]],
   fn _, values, meta, table ->
     :ets.update_counter(
       table,
@@ -33,6 +33,7 @@ children = [
   {Phoenix.PubSub, name: Sentinel.PubSub},
   {DynamicSupervisor,
    name: Sentinel.Detection.Supervisor, strategy: :one_for_one, max_children: 8},
+  Sentinel.Analytics.Supervisor,
   {Registry, keys: :unique, name: Sentinel.VisitorCounting.Registry},
   {Registry, keys: :unique, name: Sentinel.VisitorCounting.SnapshotRegistry},
   {DynamicSupervisor, name: Sentinel.VisitorCounting.SnapshotSources, strategy: :one_for_one},

@@ -4,6 +4,12 @@ Cada regla habilitada inicia un proceso canónico de analítica independiente de
 Usa RTSP secundaria, decodifica H264/H265 a RGB de 640 px y comparte el detector
 Python/Elixir existente. No guarda video ni requiere abrir `/cameras`.
 
+Cuando áreas y cruces usan la misma cámara, URL secundaria y motor, sus
+controladores se suscriben a un único pipeline en `Sentinel.Analytics`; desactivar
+uno no detiene al otro. Motores/URLs distintos permanecen separados. El stream
+primario opcional y HLS mantienen sus ciclos de vida propios. El cambio requiere
+reiniciar la aplicación para renovar los procesos existentes, sin migración.
+
 ## Preparación y calibración
 
 1. Prepara el JSON privado para seeds como indica [monitoreo](monitoring.md); no se usa durante el arranque normal.
@@ -86,7 +92,9 @@ son solo eventos persistidos: no los interpretes como completos tras pérdidas.
 Telemetría: `[:sentinel, :visitor_counting, :write]` con `saved`, `failures` o
 `dropped`, y `camera_id`; los eventos existentes `[:sentinel, :detection, :frame]`,
 `:video_drop` e `:inference` exponen descarte y latencia. Exporta estas métricas
-externamente si necesitas conservarlas entre reinicios.
+externamente si necesitas conservarlas entre reinicios. El ingreso secundario
+compartido emite `[:sentinel, :analytics, :ingress]` una sola vez por stream;
+el ingreso primario conserva `[:sentinel, :visitor_counting, :ingress]`.
 
 ## Retención y huérfanos
 
