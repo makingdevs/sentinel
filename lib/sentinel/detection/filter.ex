@@ -366,6 +366,32 @@ defmodule Sentinel.Detection.Filter do
     end
   end
 
+  def handle_parent_notification({:analytics_config, camera_id, rule, zones}, _ctx, state) do
+    next_camera = if zones, do: camera_id
+    if state.camera_id != next_camera, do: Sentinel.AreaCaptures.Source.release(state.camera_id)
+    rule_changed? = state.counting_rule != rule
+
+    {[],
+     %{
+       state
+       | camera_id: next_camera,
+         counting_rule: rule,
+         zones: zones,
+         objects: [],
+         zone_results: [],
+         result_at: nil,
+         result_pts: nil,
+         pending: nil,
+         capture_epoch: state.capture_epoch + 1,
+         capture_fresh?: false,
+         observation_epoch: state.observation_epoch + 1,
+         tracker:
+           if(rule_changed?, do: Sentinel.VisitorCounting.Tracker.new(), else: state.tracker),
+         tracking_session:
+           if(rule_changed?, do: Ecto.UUID.generate(), else: state.tracking_session)
+     }}
+  end
+
   def handle_parent_notification(:retry_detector, ctx, %{worker: nil} = state),
     do: handle_setup(ctx, %{state | retry_count: 0})
 
