@@ -118,9 +118,10 @@ defmodule Sentinel.AreaCaptures.Persistence do
 
     {arrivals, capture?} =
       Arrivals.observe(arrivals, occupancy(area.counts), packet,
-        confirmation_ms: AreaCaptures.config(:confirmation_ms, 1_000),
+        confirmation_ms: AreaCaptures.config(:confirmation_ms, 2_000),
+        decrease_confirmation_ms: AreaCaptures.config(:decrease_confirmation_ms, 5_000),
         confirmation_samples: AreaCaptures.config(:confirmation_samples, 3),
-        min_interval_ms: AreaCaptures.config(:min_interval_ms, 3_000),
+        min_interval_ms: AreaCaptures.config(:min_interval_ms, 10_000),
         max_gap_ms: Sentinel.Detection.get(:max_box_age_ms, 500)
       )
 

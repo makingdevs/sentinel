@@ -67,13 +67,18 @@ defmodule Sentinel.AreaCaptures.Arrivals do
         %{state | candidate: count, samples: 1, since: packet.observed_at}
       end
 
+    confirmation_ms =
+      if count < state.baseline,
+        do: Keyword.get(opts, :decrease_confirmation_ms, 5_000),
+        else: Keyword.get(opts, :confirmation_ms, 2_000)
+
     stable? =
       state.samples >= Keyword.get(opts, :confirmation_samples, 3) and
-        packet.observed_at - state.since >= Keyword.get(opts, :confirmation_ms, 1_000)
+        packet.observed_at - state.since >= confirmation_ms
 
     ready? =
       DateTime.diff(packet.at, state.captured_at, :millisecond) >=
-        Keyword.get(opts, :min_interval_ms, 3_000)
+        Keyword.get(opts, :min_interval_ms, 10_000)
 
     cond do
       stable? and count > state.baseline and ready? ->

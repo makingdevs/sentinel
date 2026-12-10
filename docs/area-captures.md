@@ -17,15 +17,22 @@ observación. Una imagen admitida no cambia durante los tres intentos de escritu
 
 La captura inicial es inmediata. Un aumento del total de objetos de las clases
 configuradas (personas en un área de personas) se confirma con al menos tres
-observaciones distintas durante un segundo, sin huecos mayores al límite de
-vigencia del detector. Se requieren al menos tres segundos desde la captura
+observaciones distintas durante dos segundos, sin huecos mayores al límite de
+vigencia del detector. Se requieren al menos diez segundos desde la captura
 anterior. Si el aumento sigue presente, se guarda al cumplirse ese intervalo.
-Una disminución estable rearma el nivel de referencia sin guardar una imagen;
-un cambio fugaz, un frame repetido o una interrupción no confirma una llegada.
+Una disminución debe mantenerse cinco segundos continuos para rearmar el nivel
+de referencia, sin guardar una imagen. Así, una fluctuación breve de 3 → 2 → 3
+no vuelve a capturar a las mismas personas. Un cambio fugaz, un frame repetido o
+una interrupción no confirma una llegada ni completa una bajada pendiente.
 El vacío sólo cierra el episodio mediante la regla existente de diez segundos.
 
-Los parámetros de runtime son `AREA_CAPTURE_CONFIRMATION_MS` (1000),
-`AREA_CAPTURE_CONFIRMATION_SAMPLES` (3) y `AREA_CAPTURE_MIN_INTERVAL_MS` (3000).
+Los parámetros de runtime son `AREA_CAPTURE_CONFIRMATION_MS` (2000),
+`AREA_CAPTURE_DECREASE_CONFIRMATION_MS` (5000),
+`AREA_CAPTURE_CONFIRMATION_SAMPLES` (3) y `AREA_CAPTURE_MIN_INTERVAL_MS` (10000).
+Los intervalos agrupan llegadas consecutivas en la captura del conteo confirmado
+al terminar la espera; no se guarda una imagen por cada incremento intermedio.
+Estos son valores predeterminados: las variables de entorno explícitas prevalecen.
+Reiniciar Phoenix o el release para cargar cambios en la configuración de runtime.
 Se conservan la foto inicial y las URLs antiguas; las adicionales se almacenan
 con sus propios conteos/hora y una referencia al episodio. El historial muestra
 una tarjeta por imagen y el detalle identifica el episodio compartido.

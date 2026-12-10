@@ -83,7 +83,7 @@ defmodule Sentinel.AreaCaptures.PersistenceTest do
       )
 
     memory =
-      Enum.reduce(3..5, memory, fn n, m ->
+      Enum.reduce(3..19, memory, fn n, m ->
         {:ok, {m, :seen, _}} =
           Persistence.process(
             %{
@@ -108,7 +108,12 @@ defmodule Sentinel.AreaCaptures.PersistenceTest do
         m
       end)
 
-    final = %{p | observation: 7, observed_at: 3000, at: DateTime.add(p.at, 3000, :millisecond)}
+    final = %{
+      p
+      | observation: 21,
+        observed_at: 10_000,
+        at: DateTime.add(p.at, 10_000, :millisecond)
+    }
 
     assert {:error, %Ecto.Changeset{}} =
              Persistence.process(%{final | quality: "invalid"}, more, memory)
