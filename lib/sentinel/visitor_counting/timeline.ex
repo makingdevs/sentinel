@@ -172,10 +172,10 @@ defmodule Sentinel.VisitorCounting.Timeline do
                  SELECT n.id, n.image_at FROM numbered n JOIN groups g
                    ON n.camera_id = g.camera_id AND n.group_number = g.group_number
                  WHERE #{predicate}
-                 ORDER BY n.image_at, n.id LIMIT $#{6 + length(selection_params)} OFFSET $#{7 + length(selection_params)}
+                 ORDER BY n.image_at DESC, n.id DESC LIMIT $#{6 + length(selection_params)} OFFSET $#{7 + length(selection_params)}
                )
                SELECT e.* FROM page JOIN passage_events e ON e.id = page.id
-               ORDER BY page.image_at, page.id
+               ORDER BY page.image_at DESC, page.id DESC
                """,
              params ++ selection_params ++ [limit, offset(page)]
            ) do

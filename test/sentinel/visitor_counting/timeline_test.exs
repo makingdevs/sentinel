@@ -24,8 +24,8 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
 
   test "full-day grouping handles boundaries, ties, cameras and filters before pagination" do
     first = event("a0", 0)
-    event("a120", 120)
-    event("a120tie", 120)
+    middle = event("a120", 120)
+    latest = event("a120tie", 120)
     event("a241", 241)
     event("b100", 100, "b")
     event("before", -1)
@@ -46,7 +46,7 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
              Timeline.images("2026-11-19", %{"direction" => "entry"}, {:group, first.id})
 
     assert length(images) == 3
-    assert hd(images).id == first.id
+    assert Enum.map(images, & &1.id) == [latest.id, middle.id, first.id]
     assert {:ok, []} = Timeline.images("2026-11-19", %{"camera_id" => "b"}, {:group, first.id})
     assert {:error, :invalid_day} = Timeline.activity("bad")
     assert {:error, :invalid_selection} = Timeline.images("2026-11-19", %{}, {:bin, 288})
@@ -74,6 +74,28 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
     assert length(page) == 24
     assert {:ok, page2} = Timeline.images("2026-11-19", %{"camera_id" => "b"}, nil, 2)
     assert length(page2) == 6
+  end
+
+  test "daily image pages show newest effective capture time first with stable ties" do
+    events = for n <- 0..25, do: event("ordered-#{n}", n * 10)
+
+    received =
+      event("late-receipt", 1, "a", %{
+        snapshot_received_at: ~U[2026-11-19 07:00:00.000000Z],
+        snapshot_quality: "primary",
+        snapshot_width: 1920,
+        snapshot_height: 1080
+      })
+
+    tied = event("receipt-tie", 3600)
+    expected = [tied, received | Enum.reverse(events)] |> Enum.map(& &1.id)
+
+    assert {:ok, first, true} = Timeline.images_page("2026-11-19", %{}, nil, 1)
+    assert {:ok, second, false} = Timeline.images_page("2026-11-19", %{}, nil, 2)
+    assert Enum.map(first ++ second, & &1.id) == expected
+
+    assert {:ok, bin} = Timeline.images("2026-11-19", %{}, {:bin, 12})
+    assert Enum.map(bin, & &1.id) == [tied.id, received.id]
   end
 
   @tag timeout: 60_000
