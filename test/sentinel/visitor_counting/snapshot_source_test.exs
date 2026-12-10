@@ -42,6 +42,7 @@ defmodule Sentinel.VisitorCounting.SnapshotSourceTest do
     assert_receive {:DOWN, ^pipeline_ref, :process, _, :normal}
     assert {:error, reason} = SnapshotSource.read("division-1")
     assert reason in [:missing, :unavailable]
+    assert SnapshotSource.generation("division-1") == nil
   end
 
   test "cache count, bytes and dimensions are bounded; format change clears history", ctx do
@@ -50,8 +51,11 @@ defmodule Sentinel.VisitorCounting.SnapshotSourceTest do
     assert {:ok, %{frames: frames, bytes: bytes}} = SnapshotSource.read("division-1")
     assert length(frames) == 6
     assert bytes == 24
+    assert SnapshotSource.generation("division-1") == gen
+    assert SnapshotSource.generation("nonexistent-camera") == nil
     assert {:ok, next_generation} = SnapshotSource.format(ctx.source, ctx.options.generation)
     refute next_generation == gen
+    assert SnapshotSource.generation("division-1") == next_generation
     assert {:ok, %{frames: []}} = SnapshotSource.read("division-1")
 
     assert {:error, :oversized} =

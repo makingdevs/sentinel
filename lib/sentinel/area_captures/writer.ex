@@ -71,7 +71,7 @@ defmodule Sentinel.AreaCaptures.Writer do
       end)
 
     Map.merge(values, %{
-      queued: length(:ets.match_object(table, {{:job, :_}, :_, :_})),
+      queued: :ets.select_count(table, [{{{:job, :_}, :_, :_}, [], [true]}]),
       capacity: :ets.lookup_element(table, :capacity, 2)
     })
   rescue

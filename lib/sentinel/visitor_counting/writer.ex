@@ -39,8 +39,6 @@ defmodule Sentinel.VisitorCounting.Writer do
   end
 
   def stats(camera_id) do
-    jobs = :ets.match_object(@table, {{:job, :_}, :_, :_, :_, :_})
-
     measurements =
       Map.new([:saved, :dropped, :failures], fn key ->
         value =
@@ -53,7 +51,7 @@ defmodule Sentinel.VisitorCounting.Writer do
       end)
 
     Map.merge(measurements, %{
-      queued: length(jobs),
+      queued: :ets.select_count(@table, [{{{:job, :_}, :_, :_, :_, :_}, [], [true]}]),
       capacity: :ets.lookup_element(@table, :capacity, 2)
     })
   rescue

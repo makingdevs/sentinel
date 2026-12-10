@@ -7,10 +7,15 @@ defmodule Sentinel.VisitorCounting.SnapshotSource do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   def generation(camera) do
-    case read(camera) do
-      {:ok, %{generation: generation}} -> generation
+    # Project only the generation from the same atomic row as the frame history.
+    with [{_, table}] <- Registry.lookup(@registry, camera),
+         [[generation]] <- :ets.match(table, {:cache, %{generation: :"$1"}}) do
+      generation
+    else
       _ -> nil
     end
+  rescue
+    ArgumentError -> nil
   end
 
   def read(camera) do

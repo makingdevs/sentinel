@@ -55,25 +55,18 @@ defmodule Sentinel.AreaCaptures.Persistence do
   defp apply_action(:open, nil, packet, area, key) do
     case AreaCaptures.by_key(area.episode_key) do
       nil ->
-        with {:ok, jpeg} <- Encoder.encode(packet),
-             :ok <- Storage.write(key, jpeg) do
-          AreaCaptures.insert_episode(%{
+        with {:ok, attrs} <- write_snapshot(packet, area, key) do
+          attrs
+          |> Map.merge(%{
             camera_id: packet.camera_id,
             zone_id: area.zone.id,
             zone_name: area.zone.name,
             zone_revision: packet.revision,
             episode_key: area.episode_key,
             started_at: packet.at,
-            last_seen_at: packet.at,
-            snapshot_key: key,
-            width: packet.width,
-            height: packet.height,
-            byte_size: byte_size(jpeg),
-            quality: packet.quality,
-            engine: packet.engine,
-            generation: packet.generation,
-            counts: Map.new(area.counts, fn {class, n} -> {to_string(class), n} end)
+            last_seen_at: packet.at
           })
+          |> AreaCaptures.insert_episode()
         end
 
       episode ->
@@ -143,24 +136,34 @@ defmodule Sentinel.AreaCaptures.Persistence do
   defp save_additional(episode, packet, area, key, capture_key) do
     case AreaCaptures.image_by_key(capture_key) do
       nil ->
-        with {:ok, jpeg} <- Encoder.encode(packet), :ok <- Storage.write(key, jpeg) do
-          AreaCaptures.insert_image(%{
+        with {:ok, attrs} <- write_snapshot(packet, area, key) do
+          attrs
+          |> Map.merge(%{
             episode_id: episode.id,
             capture_key: capture_key,
-            captured_at: packet.at,
-            snapshot_key: key,
-            width: packet.width,
-            height: packet.height,
-            byte_size: byte_size(jpeg),
-            quality: packet.quality,
-            engine: packet.engine,
-            generation: packet.generation,
-            counts: Map.new(area.counts, fn {class, n} -> {to_string(class), n} end)
+            captured_at: packet.at
           })
+          |> AreaCaptures.insert_image()
         end
 
       image ->
         {:ok, image}
+    end
+  end
+
+  defp write_snapshot(packet, area, key) do
+    with {:ok, jpeg} <- Encoder.encode(packet), :ok <- Storage.write(key, jpeg) do
+      {:ok,
+       %{
+         snapshot_key: key,
+         width: packet.width,
+         height: packet.height,
+         byte_size: byte_size(jpeg),
+         quality: packet.quality,
+         engine: packet.engine,
+         generation: packet.generation,
+         counts: Map.new(area.counts, fn {class, n} -> {to_string(class), n} end)
+       }}
     end
   end
 
