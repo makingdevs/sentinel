@@ -39,3 +39,9 @@ Ejecuta `mix ecto.migrate` antes de usarlas y consulta
 Los eventos cuentan **cruces**, no visitantes únicos; la precisión por cámara
 requiere un clip anotado y pruebas representativas. La validación con video real
 de entradas/salidas todavía está pendiente.
+
+## Actividad global
+
+Desde Inicio, abre `/dashboard` en localhost para consultar cruces, episodios y
+fotos de áreas de todas las cámaras por día CST, junto con el estado operativo
+actual. Consulta [métricas, actualización y API reutilizable para reportes](docs/activity-dashboard.md).

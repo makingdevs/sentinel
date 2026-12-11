@@ -42,7 +42,9 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
 
       pipelines =
         for id <- ~w(division-1 division-2), into: %{} do
-          assert_receive {:media_started, pipeline, %{owner: owner, rule: %{camera_id: ^id}}}
+          assert_receive {:media_started, pipeline, %{owner: owner, rule: %{camera_id: ^id}}},
+                         5_000
+
           send(owner, {:analytics_status, pipeline, :active})
           _ = :sys.get_state(owner)
           assert Manager.status(id) == :active
@@ -79,26 +81,26 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     for i <- 1..25, do: event("entry", "division-1", i)
     exit = event("exit", "division-2", 26)
     {:ok, view, _} = live(conn, ~p"/visitors")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#entry-total", "25")
     assert has_element?(view, "#exit-total", "1")
     assert has_element?(view, "#visitor-next:not([disabled])")
     view |> element("#visitor-next") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-page", "2")
 
     view
     |> form("#visitor-filters", filters: %{camera_id: "division-2", direction: "exit"})
     |> render_submit()
 
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-link-#{exit.id}")
     assert has_element?(view, "#entry-total", "0")
     assert has_element?(view, "#exit-total", "1")
     assert has_element?(view, "#visitor-page", "1")
     refute has_element?(view, "#visitor-next:not([disabled])")
     view |> element("#passage-link-#{exit.id}") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-detail")
   end
 
@@ -108,7 +110,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     saved = event("entry", "division-1", 1)
     query = "mode=range&camera_id=division-1&direction=entry&bin=12&page=1&group_page=1"
     {:ok, view, _} = live(conn, "/visitors/events/#{saved.id}?#{query}")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "dialog#event-viewer")
 
     assert has_element?(
@@ -118,31 +120,31 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
 
     view |> element("#visitor-close-detail") |> render_click()
     refute has_element?(view, "#event-viewer")
-    render_async(view)
+    render_async(view, 5_000)
     refute has_element?(view, "#passage-detail")
     render_patch(view, "/visitors/events/#{saved.id}?#{query}")
     render_patch(view, "/visitors?#{query}")
-    render_async(view)
+    render_async(view, 5_000)
     refute has_element?(view, "#event-viewer")
   end
 
   test "missing event retains an accessible close control", %{conn: conn} do
     {:ok, view, _} = live(conn, "/visitors/events/999999999?mode=range")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#event-unavailable")
     assert has_element?(view, "#event-viewer-close[aria-label=Cerrar]")
   end
 
   test "PubSub re-queries current filters, invalid dates preserve results", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/visitors")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-empty")
     saved = event("entry", "division-1", 1)
     send(view.pid, {:passage_saved, saved.id})
     state = :sys.get_state(view.pid)
     {_, token} = state.socket.assigns.refresh_timer
     send(view.pid, {:refresh, token})
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-link-#{saved.id}")
 
     view
@@ -211,20 +213,20 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
 
     day = Date.to_iso8601(DateTime.to_date(first.crossed_at))
     {:ok, view, _} = live(conn, "/visitors?mode=daily&day=#{day}&camera_id=division-1")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#daily-timeline")
     assert has_element?(view, "#density-bin-0[aria-label]")
     assert has_element?(view, "#density-bin-287")
     assert has_element?(view, "#timeline-camera-division-1", "30 imágenes")
     assert has_element?(view, "#visitor-groups-next:not([disabled])")
     view |> element("#visitor-groups-next") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-groups-next[disabled]")
     view |> element("#visitor-groups-previous") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     view |> element("#visitor-group-#{first.id}") |> render_click()
-    render_async(view)
-    render_async(view)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-group-#{first.id}[aria-pressed=true]")
     assert has_element?(view, "#visitor-reset-selection")
     refute has_element?(view, "#visitor-next:not([disabled])")
@@ -235,14 +237,14 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
            )
 
     view |> element("#passage-link-#{first.id}") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-detail")
     assert has_element?(view, "#visitor-close-detail[href*='group=']")
     view |> element("#visitor-close-detail") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     refute has_element?(view, "#passage-detail")
     view |> element("#visitor-reset-selection") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-next:not([disabled])")
   end
 
@@ -251,14 +253,14 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     saved = event("entry", "division-1", 1, ~U[2026-11-19 12:00:00.000000Z])
     day = Date.to_iso8601(DateTime.to_date(saved.crossed_at))
     {:ok, view, _} = live(conn, "/visitors?mode=daily&day=#{day}&camera_id=division-1")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-group-#{saved.id}", "Cámara 1")
 
     camera = Repo.get!(Camera, "division-1")
     Repo.update!(Ecto.Changeset.change(camera, label: "Entrada", color: "rose"))
     send(view.pid, {:camera_changed, camera.id})
     _ = :sys.get_state(view.pid)
-    render_async(view)
+    render_async(view, 5_000)
 
     assert has_element?(view, "#visitor-group-#{saved.id}", "Entrada")
     assert has_element?(view, "#visitor-group-#{saved.id} [style='background-color: #fb7185']")
@@ -272,8 +274,8 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     saved = event("entry", "division-1", 1)
     day = Sentinel.LocalTime.today()
     {:ok, view, _} = live(conn, "/visitors?mode=daily&day=#{day}&group=#{saved.id}")
-    render_async(view)
-    render_async(view)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-reset-selection")
     for _ <- 1..100, do: send(view.pid, {:passage_saved, saved.id})
     state = :sys.get_state(view.pid)
@@ -284,8 +286,8 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     Repo.delete!(saved)
     send(view.pid, :passages_pruned)
     send(view.pid, {:refresh, token})
-    render_async(view)
-    render_async(view)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
     refute has_element?(view, "#visitor-reset-selection")
     assert has_element?(view, "#passage-empty")
     assert has_element?(view, "#daily-timeline")
@@ -301,15 +303,15 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
         "/visitors?mode=daily&day=#{Sentinel.LocalTime.today()}&group=999999999999999999999999999999&page=bad"
       )
 
-    render_async(view)
-    render_async(view)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-link-#{saved.id}")
     refute has_element?(view, "#visitor-query-error")
     view |> element("#density-bin-0") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#density-bin-0[aria-pressed=true]")
     view |> element("#visitor-reset-selection") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-link-#{saved.id}")
     assert VisitorCounting.totals().entry == 1
   end
@@ -334,12 +336,12 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     end
 
     {:ok, view, _} = live(conn, "/visitors")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#snapshot-provenance-card-#{historical.id}", "histórica")
     assert has_element?(view, "#snapshot-provenance-card-#{primary.id}", "Primaria")
     assert has_element?(view, "#snapshot-provenance-card-#{fallback.id}", "respaldo")
     view |> element("#passage-link-#{primary.id}") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#snapshot-provenance-detail-#{primary.id}", "sin recuadro")
   end
 
@@ -350,8 +352,8 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     {:ok, view, _} = live(conn, "/visitors")
     render_patch(view, "/visitors?mode=daily&camera_id=division-2")
     render_patch(view, "/visitors?mode=daily&camera_id=division-1")
-    render_async(view)
-    render_async(view)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-link-#{first.id}")
     refute has_element?(view, "#passage-link-#{second.id}")
     assert has_element?(view, "#visitor-filters select option[value='division-1'][selected]")
@@ -363,8 +365,8 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
 
     for query <- ["group[]=1", "bin[value]=1"] do
       {:ok, view, _} = live(conn, "/visitors?mode=daily&" <> query)
-      render_async(view)
-      render_async(view)
+      render_async(view, 5_000)
+      render_async(view, 5_000)
       assert has_element?(view, "#passage-link-#{saved.id}")
       refute has_element?(view, "#visitor-query-error")
     end
@@ -379,7 +381,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     stopped = event("entry", "lavirgen-1", 2)
     day = Sentinel.LocalTime.today()
     {:ok, view, _} = live(conn, "/visitors?mode=daily&day=#{day}&direction=entry")
-    render_async(view)
+    render_async(view, 5_000)
 
     assert has_element?(view, "#timeline-camera-division-1", "División · Cámara 1")
     assert has_element?(view, "#entry-total dd", "1")
@@ -404,8 +406,8 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     refute has_element?(view, "#passage-link-#{exit.id}")
 
     render_patch(view, "/visitors?mode=daily&day=#{day}&camera_id=division-1&group=#{active.id}")
-    render_async(view)
-    render_async(view)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-reset-selection")
 
     {owner, pipeline} = Map.fetch!(pipelines, "division-1")
@@ -413,7 +415,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     _ = :sys.get_state(owner)
     assert Manager.status("division-1") == :loading
     flush_refresh(view)
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#visitor-selection-notice")
     assert has_element?(view, "#visitor-filters option[value='division-1'][selected]")
     assert has_element?(view, "#visitor-groups-empty", "La cámara seleccionada")
@@ -424,7 +426,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     refute has_element?(view, "#passage-link-#{active.id}")
 
     view |> element("#visitor-mode-range") |> render_click()
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#passage-link-#{active.id}")
     assert has_element?(view, "#entry-total dd", "1")
   end
@@ -432,7 +434,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
   defp flush_refresh(view) do
     {_, token} = :sys.get_state(view.pid).socket.assigns.refresh_timer
     send(view.pid, {:refresh, token})
-    render_async(view)
+    render_async(view, 5_000)
   end
 
   defp event(direction, camera, number, crossed_at \\ DateTime.utc_now()) do

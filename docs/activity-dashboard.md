@@ -1,0 +1,117 @@
+# Actividad global
+
+Desde Inicio → **Actividad global**, abre `/dashboard` en localhost. La ruta está
+protegida por VisitorAccess tanto en HTTP como en la conexión LiveView. El tablero
+técnico permanece en `/dev/dashboard`; no cambia la página de Inicio.
+
+Elige día CST y, opcionalmente, ID de cámara. Un ID histórico funciona aunque su
+cámara esté archivada o ya no tenga metadatos. La tabla muestra 20 cámaras por
+página, ordenadas por sucursal, etiqueta e ID. **Volver a hoy** elimina el día
+explícito: esa selección avanza al día siguiente al pasar medianoche. Un día
+explícito en la URL permanece fijo. Las gráficas muestran 24 intervalos, con una
+tabla accesible y horas futuras diferenciadas; el intervalo actual es parcial.
+
+Las seis cifras son entradas, salidas, cruces, episodios iniciados, fotos de áreas
+y cámaras con actividad. Entradas + salidas = cruces. Las fotos de áreas incluyen
+la inicial del episodio y las adicionales; las adicionales no crean episodios.
+Las observaciones por clase de las miniaturas no se suman como personas únicas,
+aforo ni permanencia. No se mezclan estas unidades en un total general.
+
+**Estado actual** usa Monitoring.admin_cameras una vez por carga y
+ProcessingSummary para contar cámaras habilitadas no archivadas. Sus estados
+pueden superponerse entre procesadores. Es operación de ahora, incluso cuando se
+consulta un día histórico; no es una medida operativa de aquel día.
+
+La actividad se refresca agrupando eventos a 1 segundo, con respaldo cada 30
+segundos. Operación tiene su propio grupo y respaldo de 15 segundos. Cada bloque
+mantiene una sola tarea activa y una marca pendiente; los resultados de filtros
+anteriores se descartan. Los errores conservan datos y corte de la última carga
+correcta y ofrecen reintento. La consulta no inicia inferencias ni conexiones RTSP,
+no cambia ajustes ni políticas de captura y no escribe filas ni lee JPEG de disco.
+Las imágenes se piden por los endpoints privados existentes, con fallback visual
+cuando faltan archivos.
+
+## Contrato de datos, versión 1
+
+```elixir
+{:ok, dto} = Sentinel.Activity.daily_summary(~D[2026-12-09],
+  camera_id: "", camera_page: 1,
+  as_of: ~U[2026-12-10 18:00:00Z])
+```
+
+`day` acepta Date o ISO `YYYY-MM-DD`. Las opciones son una lista keyword; cámara
+vacía selecciona todas y la página va de 1 a 10000. Fechas inválidas/futuras,
+identificadores malformados y páginas fuera de límites devuelven
+`{:error, :invalid_filters}`. Fallos de PostgreSQL/conexión devuelven
+`{:error, :query_failed}`; no se convierten en cifras cero.
+
+El DTO usa claves string fijas y valores serializables por JSON. No contiene
+structs Ecto, sockets, PIDs, RTSP, snapshot_key, paths de disco ni ajustes de
+inferencia. Sus campos son:
+
+| Campo | Semántica |
+| --- | --- |
+| `schema_version` | 1; cambiar versión si cambia la semántica pública |
+| `day`, `calendar` | Día de calendario CST fijo UTC−06:00, según LocalTime |
+| `from`, `until`, `as_of` | ISO UTC; ventana `[from, until)`, hoy limitado al corte |
+| `camera_id`, `camera_known` | Selección histórica y presencia actual en catálogo |
+| `camera_page`, `page_size`, `camera_total` | Página seleccionada, 20, cámaras únicas en la ventana |
+| `totals` | `entries`, `exits`, `crossings`, `episodes`, `captures`, `cameras` |
+| `bins` | 24 filas: `hour`, `observed`, `entries`, `exits`, `initial`, `additional` |
+| `peak_hour` | Hora con más cruces; primera en empate; null si no hubo cruces |
+| `cameras` | Hasta 20: ID, sucursal/etiqueta/color, entradas/salidas/cruces, episodios/fotos, `last_at` |
+| `crossing_samples` | Hasta 6; ID tipado, event_id, camera_id/label, dirección, crossed_at, captured_at, late |
+| `area_samples` | Hasta 6; ID tipado, episode_id/image_id, camera_id/label, área, captured_at, counts, origin |
+| `retention_days`, `retention_cutoff`, `warnings` | Política/corte configurado y límites de interpretación |
+| `metric_semantics` | Reloj y unidad de cada fuente |
+
+La consulta SQL parametrizada es una sola sentencia con CTE y un único snapshot
+de lectura. Agrega cada fuente antes de combinar cámaras: no hay multiplicación
+entre cruces y fotos ni N+1 por miniatura. Los metadatos se incluyen en la misma
+sentencia; el ID se conserva como etiqueta si falta el catálogo. El DTO no incluye
+el resumen operativo, que se carga y falla independientemente.
+
+Cruces se asigna al día por `crossed_at`; las muestras de esos eventos se ordenan
+por `COALESCE(snapshot_received_at, crossed_at)` e ID descendentes. Una foto puede
+ser recibida después del día del cruce y todavía respaldar ese evento. `late`
+indica una recepción posterior al cruce; una foto anterior no se etiqueta tardía.
+Áreas usa `started_at` para episodios y fotos iniciales, `captured_at` para fotos
+adicionales. Un episodio iniciado ayer puede aportar fotos hoy sin iniciar otro
+episodio. Los empates de áreas usan episode_id e image_id numéricos (0 inicial).
+Los timestamps SQL de filas/muestras son ISO UTC sin sufijo; from/until/as_of
+incluyen sufijo UTC. Interpretar ambos siempre como UTC, nunca como hora local.
+
+Los enlaces de cruces abren `mode=range`, que conserva cámaras archivadas. Cuando
+el catálogo ya no admite el ID seleccionado, el enlace general abre el día sin
+ese filtro; los enlaces de muestras siguen abriendo el evento individual. Áreas
+acepta IDs históricos y conserva su filtro.
+
+## Reutilización para un reporte diario
+
+Un consumidor fuera de LiveView llama esta misma API. Para comparar consumidores,
+usa el mismo día, cámara, corte y conjunto persistido. `as_of` identifica el corte
+de carga, **no reconstruye una instantánea MVCC pasada**. Retención, correcciones
+e inserciones tardías pueden modificar cifras al volver a consultar. Los cruces
+se retienen 7 días por defecto, según crossed_at; los ceros fuera de retención no
+certifican ausencia de actividad ni cobertura. Las cifras cuentan registros,
+no la disponibilidad actual de cada archivo de imagen.
+
+Esta entrega comparte contrato y cálculos entre dashboard y futuros reportes.
+No genera CSV/PDF, no envía email y no crea scheduler, caché global, tablas de cierre
+o nuevas librerías. Un cierre inmutable requiere definir corte, llegadas tardías,
+correcciones y retención, persistir el DTO, y después añadir renderer y envío en
+un plan separado.
+
+## Evidencia de coste y pruebas
+
+`test/sentinel/activity_query_test.exs` carga 5000 cruces, 200 episodios y 1000 fotos
+adicionales dentro del SQL Sandbox y revierte los datos. Telemetry verifica una
+consulta de actividad; EXPLAIN ANALYZE registra el plan, cardinalidad y buffers.
+Las salidas del ciclo están en `.claude/plans/global-activity-dashboard/evidence/`.
+Los índices temporales existentes sirven a estas fuentes; no se añadió migración.
+Es evidencia sintética de forma/coste de lectura, no un benchmark de producción
+ni una promesa de latencia. Repetir con distribución, estadísticas y retención
+representativas del despliegue antes de concluir sobre capacidad.
+
+Las pruebas de LiveView usan IDs, eventos y barreras de tareas para verificar
+filtros, acceso, límites, coalescing y fallos independientes sin cámaras/modelos.

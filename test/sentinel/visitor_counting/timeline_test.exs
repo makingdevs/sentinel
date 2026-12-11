@@ -100,16 +100,22 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
 
   @tag timeout: 60_000
   test "synthetic volume is aggregated in SQL and uses effective-time indexes" do
-    Repo.query!("""
-    INSERT INTO passage_events
-      (camera_id, rule_revision, crossed_at, direction, tracking_session_id, track_id,
-       crossing_number, confidence, bbox, snapshot_key, dedupe_key, inserted_at)
-    SELECT 'volume-' || (n % 4), 1,
-      timestamp '2026-11-01' + n * interval '10 seconds',
-      CASE WHEN n % 2 = 0 THEN 'entry' ELSE 'exit' END,
-      'synthetic', 1, 1, 0.9, '{}'::jsonb, 'not-read', 'volume-' || n, now()
-    FROM generate_series(0, 199999) n
-    """)
+    # Keep the representative dataset while returning the connection between batches.
+    for batch <- 0..7 do
+      Repo.query!(
+        """
+        INSERT INTO passage_events
+          (camera_id, rule_revision, crossed_at, direction, tracking_session_id, track_id,
+           crossing_number, confidence, bbox, snapshot_key, dedupe_key, inserted_at)
+        SELECT 'volume-' || (n % 4), 1,
+          timestamp '2026-11-01' + n * interval '10 seconds',
+          CASE WHEN n % 2 = 0 THEN 'entry' ELSE 'exit' END,
+          'synthetic', 1, 1, 0.9, '{}'::jsonb, 'not-read', 'volume-' || n, now()
+        FROM generate_series($1::integer, $2::integer) n
+        """,
+        [batch * 25_000, (batch + 1) * 25_000 - 1]
+      )
+    end
 
     assert {:ok, data} = Timeline.activity("2026-11-19")
     assert data.image_count == 8640
