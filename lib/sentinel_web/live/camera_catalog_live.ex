@@ -51,6 +51,8 @@ defmodule SentinelWeb.CameraCatalogLive do
   def handle_info({:area_capture, _, _id}, socket), do: {:noreply, refresh(socket)}
 
   def handle_info({:visitor_status, _id, _status}, socket), do: {:noreply, refresh(socket)}
+  def handle_info({:camera_sources_changed, _id}, socket), do: {:noreply, refresh(socket)}
+  def handle_info(:passages_pruned, socket), do: {:noreply, refresh(socket)}
   def handle_info({:rule_changed, _id}, socket), do: {:noreply, refresh(socket)}
   def handle_info({:passage_saved, _id}, socket), do: {:noreply, refresh(socket)}
   def handle_info({:camera_changed, _id}, socket), do: {:noreply, refresh(socket)}

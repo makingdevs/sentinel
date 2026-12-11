@@ -5,6 +5,18 @@
   </p>
   <nav id="home-navigation" class="grid gap-5 sm:grid-cols-2" aria-label="Secciones de Sentinel">
     <.link
+      :if={@visitor_access?}
+      id="home-dashboard"
+      navigate={~p"/dashboard"}
+      class="rounded-2xl border border-teal-300/20 bg-slate-900 p-6 transition hover:border-teal-300/60 hover:bg-slate-800"
+    >
+      <.icon name="hero-chart-bar" class="mb-5 size-7 text-teal-300" />
+      <h2 class="text-lg font-semibold">Actividad global</h2>
+      <p class="mt-2 text-sm leading-6 text-slate-400">
+        Consulta las cifras del día y las capturas de todas tus cámaras.
+      </p>
+    </.link>
+    <.link
       id="home-cameras"
       navigate={~p"/cameras"}
       class="group rounded-2xl border border-white/10 bg-slate-900 p-6 transition hover:border-teal-300/40 hover:bg-slate-800"

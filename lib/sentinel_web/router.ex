@@ -26,6 +26,7 @@ defmodule SentinelWeb.Router do
     get "/visitors/events/:event_id/snapshot", VisitorSnapshotController, :show
 
     live_session :visitor_local, on_mount: [{SentinelWeb.VisitorAccess, :local}] do
+      live "/dashboard", DashboardLive, :index
       live "/cameras/catalog", CameraCatalogLive, :index
       live "/area-captures", AreaCapturesLive, :index
       live "/area-captures/:id", AreaCapturesLive, :show

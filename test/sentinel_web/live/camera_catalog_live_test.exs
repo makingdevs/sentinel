@@ -219,4 +219,11 @@ defmodule SentinelWeb.CameraCatalogLiveTest do
 
     assert Sentinel.DetectionZones.get_zone_set(camera.id).capture_enabled
   end
+
+  test "retention notification refreshes without crashing catalog", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/cameras/catalog")
+    send(view.pid, :passages_pruned)
+    render(view)
+    assert has_element?(view, "#catalog-processing-summary")
+  end
 end
