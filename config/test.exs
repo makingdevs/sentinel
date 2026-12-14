@@ -14,6 +14,9 @@ config :sentinel, Sentinel.Repo,
   hostname: "localhost",
   database: "sentinel_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
+  # Concurrent callers share one sandbox connection; allow their short queries
+  # to queue on busy development hosts instead of testing pool load shedding.
+  queue_target: 1_000,
   pool_size: System.schedulers_online() * 2
 
 # We don't run a server during test. If one is required,

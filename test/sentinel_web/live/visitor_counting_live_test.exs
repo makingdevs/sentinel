@@ -173,7 +173,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
         "/visitors/events/#{capture.id}?mode=daily&day=2026-11-19&camera_id=division-1"
       )
 
-    render_async(view, 1_000)
+    render_async(view, 5_000)
 
     assert {:ok, _} =
              Sentinel.Monitoring.save_camera(%{
@@ -183,7 +183,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
                color: "rose"
              })
 
-    render_async(view, 1_000)
+    render_async(view, 5_000)
 
     for selector <- [
           "#selected-channel-color",

@@ -98,7 +98,8 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
     assert Enum.map(bin, & &1.id) == [tied.id, received.id]
   end
 
-  @tag timeout: 60_000
+  # This deadline includes building 200000 indexed rows; query assertions remain unchanged.
+  @tag timeout: 120_000
   test "synthetic volume is aggregated in SQL and uses effective-time indexes" do
     # Keep the representative dataset while returning the connection between batches.
     for batch <- 0..7 do
