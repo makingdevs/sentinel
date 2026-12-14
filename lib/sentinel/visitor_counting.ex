@@ -117,5 +117,6 @@ defmodule Sentinel.VisitorCounting do
       {"until", %DateTime{} = date}, q -> where(q, [e], e.crossed_at < ^date)
       _, q -> q
     end)
+    |> Sentinel.OperationalReports.History.restrict(filters, :crossed_at, :rule_revision)
   end
 end

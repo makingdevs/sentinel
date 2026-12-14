@@ -249,6 +249,7 @@ defmodule Sentinel.AreaCaptures do
       {"until", %DateTime{} = at}, q -> where(q, [i], i.captured_at < ^at)
       _, q -> q
     end)
+    |> Sentinel.OperationalReports.History.restrict(filters, :captured_at, :zone_revision)
   end
 
   def historical_options do
@@ -271,5 +272,6 @@ defmodule Sentinel.AreaCaptures do
       {"until", %DateTime{} = at}, q -> where(q, [e], e.started_at < ^at)
       _, q -> q
     end)
+    |> Sentinel.OperationalReports.History.restrict(filters, :started_at, :zone_revision)
   end
 end

@@ -6,6 +6,10 @@ defmodule Sentinel.AreaCaptures.Filters do
   embedded_schema do
     field :camera_id, :string, default: ""
     field :zone_id, :string, default: ""
+    field :operational, :boolean, default: false
+    field :branch_id, :string, default: ""
+    field :as_of, :utc_datetime_usec
+    field :hour, :integer
     field :from, :date
     field :until, :date
   end
@@ -14,7 +18,9 @@ defmodule Sentinel.AreaCaptures.Filters do
     today = Sentinel.LocalTime.today()
 
     %__MODULE__{from: today, until: today}
-    |> cast(attrs, [:camera_id, :zone_id, :from, :until], empty_values: [])
+    |> cast(attrs, [:camera_id, :zone_id, :from, :until, :operational, :branch_id, :as_of, :hour],
+      empty_values: []
+    )
     |> validate_required([:from, :until])
     |> validate_length(:camera_id, max: 128)
     |> validate_format(:camera_id, ~r/\A[a-zA-Z0-9_.-]*\z/)
@@ -26,7 +32,15 @@ defmodule Sentinel.AreaCaptures.Filters do
     |> validate_change(:until, fn :until, date ->
       if Date.compare(date, ~D[9999-12-30]) == :gt, do: [until: "fecha fuera de rango"], else: []
     end)
+    |> validate_length(:branch_id, max: 20)
+    |> validate_format(:branch_id, ~r/\A[0-9]*\z/)
+    |> validate_number(:hour, greater_than_or_equal_to: 8, less_than: 21)
+    |> require_cutoff()
     |> validate_range()
+  end
+
+  defp require_cutoff(cs) do
+    if get_field(cs, :operational), do: validate_required(cs, [:as_of]), else: cs
   end
 
   defp validate_range(cs) do
@@ -35,8 +49,15 @@ defmodule Sentinel.AreaCaptures.Filters do
       else: cs
   end
 
+  def params(filters),
+    do: Sentinel.OperationalReports.History.params(filters, [:camera_id, :zone_id, :from, :until])
+
   def query(filters),
     do: %{
+      "operational" => filters.operational,
+      "branch_id" => filters.branch_id,
+      "as_of" => filters.as_of,
+      "hour" => filters.hour,
       "camera_id" => filters.camera_id,
       "zone_id" => filters.zone_id,
       "from" => Sentinel.LocalTime.midnight_utc(filters.from),
