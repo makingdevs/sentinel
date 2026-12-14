@@ -21,11 +21,14 @@ defmodule SentinelWeb.Router do
   scope "/", SentinelWeb do
     pipe_through [:browser, :visitor_local]
 
+    get "/reports/operations.csv", OperationsExportController, :show
+
     get "/area-captures/:id/snapshot", AreaCaptureSnapshotController, :show
 
     get "/visitors/events/:event_id/snapshot", VisitorSnapshotController, :show
 
     live_session :visitor_local, on_mount: [{SentinelWeb.VisitorAccess, :local}] do
+      live "/reports/operations", OperationsLive, :index
       live "/dashboard", DashboardLive, :index
       live "/cameras/catalog", CameraCatalogLive, :index
       live "/area-captures", AreaCapturesLive, :index

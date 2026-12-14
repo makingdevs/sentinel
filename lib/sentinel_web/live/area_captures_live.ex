@@ -2,7 +2,7 @@ defmodule SentinelWeb.AreaCapturesLive do
   use SentinelWeb, :live_view
   alias Sentinel.{AreaCaptures, LocalTime, Monitoring}
   alias Sentinel.AreaCaptures.{Filters, Timeline}
-  @keys ~w(camera_id zone_id from until)
+  @keys ~w(camera_id zone_id from until operational branch_id as_of hour)
 
   @impl true
   def mount(_, _, socket) do
@@ -102,14 +102,14 @@ defmodule SentinelWeb.AreaCapturesLive do
 
   @impl true
   def handle_event("filter", %{"filters" => attrs}, socket) do
+    attrs =
+      Map.merge(Map.take(socket.assigns.params, ~w(operational branch_id as_of hour)), attrs)
+
     cs = Filters.changeset(attrs)
 
     case Ecto.Changeset.apply_action(cs, :validate) do
       {:ok, filters} ->
-        params =
-          Map.new(@keys, fn key ->
-            {key, to_string(Map.fetch!(Map.from_struct(filters), field(key)))}
-          end)
+        params = Filters.params(filters)
 
         {:noreply, push_patch(socket, to: history_path(params))}
 
@@ -136,11 +136,6 @@ defmodule SentinelWeb.AreaCapturesLive do
     do: {:noreply, push_patch(socket, to: history_path(Map.delete(socket.assigns.params, "bin")))}
 
   def handle_event("retry", _, socket), do: {:noreply, refresh(socket)}
-
-  defp field("camera_id"), do: :camera_id
-  defp field("zone_id"), do: :zone_id
-  defp field("from"), do: :from
-  defp field("until"), do: :until
 
   @impl true
   def handle_info({:area_capture, :failed, _}, socket),

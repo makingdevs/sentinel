@@ -2,7 +2,7 @@ defmodule SentinelWeb.VisitorCountingLive do
   use SentinelWeb, :live_view
   alias Sentinel.{LocalTime, Monitoring, VisitorCounting}
   alias Sentinel.VisitorCounting.{Filters, Timeline}
-  @filter_keys ~w(camera_id direction from until mode day)
+  @filter_keys ~w(camera_id direction from until mode day operational branch_id as_of hour)
   @state_keys @filter_keys ++ ~w(page group_page group bin selection_from selection_until)
 
   @impl true
@@ -138,15 +138,14 @@ defmodule SentinelWeb.VisitorCountingLive do
 
   @impl true
   def handle_event("filter", %{"filters" => attrs}, socket) do
+    attrs =
+      Map.merge(Map.take(socket.assigns.url_params, ~w(operational branch_id as_of hour)), attrs)
+
     changeset = Filters.changeset(attrs)
 
     case Ecto.Changeset.apply_action(changeset, :validate) do
       {:ok, filters} ->
-        params =
-          filters
-          |> Map.from_struct()
-          |> Map.take(Enum.map(@filter_keys, &String.to_existing_atom/1))
-          |> Map.new(fn {key, value} -> {Atom.to_string(key), to_string(value)} end)
+        params = Filters.params(filters)
 
         {:noreply, push_patch(socket, to: history_path(params))}
 
