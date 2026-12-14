@@ -52,6 +52,7 @@ defmodule Sentinel.DetectionZones do
         _ ->
           {:error, :unknown_camera}
       end
+      |> synchronize_report_source()
     end)
     |> notify()
   end
@@ -83,6 +84,7 @@ defmodule Sentinel.DetectionZones do
         %Camera{archived_at: nil} -> save_current(base, attrs)
         _ -> {:error, :unknown_camera}
       end
+      |> synchronize_report_source()
     end)
     |> notify()
   end
@@ -108,6 +110,13 @@ defmodule Sentinel.DetectionZones do
       )
     end
   end
+
+  defp synchronize_report_source({:ok, set} = result) do
+    {:ok, _} = Sentinel.OperationalReports.Catalog.synchronize(set.camera_id)
+    result
+  end
+
+  defp synchronize_report_source(error), do: error
 
   defp notify({:ok, set} = result) do
     Phoenix.PubSub.broadcast(

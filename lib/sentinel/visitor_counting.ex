@@ -32,9 +32,15 @@ defmodule Sentinel.VisitorCounting do
   end
 
   def configure_rule(camera_id, attrs) do
-    camera_id
-    |> change_rule(attrs)
-    |> Repo.insert_or_update(stale_error_field: :revision)
+    Repo.transact(fn ->
+      with {:ok, rule} <-
+             camera_id
+             |> change_rule(attrs)
+             |> Repo.insert_or_update(stale_error_field: :revision),
+           {:ok, _} <- Sentinel.OperationalReports.Catalog.synchronize(camera_id) do
+        {:ok, rule}
+      end
+    end)
     |> notify_rule()
   end
 

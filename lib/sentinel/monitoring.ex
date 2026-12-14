@@ -67,6 +67,7 @@ defmodule Sentinel.Monitoring do
     result =
       Repo.transaction(fn ->
         camera = save_camera_record(changeset)
+        {:ok, _} = Sentinel.OperationalReports.Catalog.synchronize(camera.id)
         {camera, save_sources(camera, source_attrs)}
       end)
 
@@ -143,6 +144,9 @@ defmodule Sentinel.Monitoring do
           {:ok, _} -> :ok
           {:error, changeset} -> Repo.rollback(changeset)
         end
+
+        {:ok, _} = Sentinel.OperationalReports.Catalog.synchronize(id)
+        :ok
       end)
 
     case result do
@@ -165,6 +169,7 @@ defmodule Sentinel.Monitoring do
       Repo.transaction(fn ->
         camera = Repo.get!(Camera, id)
         Repo.update!(Ecto.Changeset.change(camera, archived_at: nil))
+        {:ok, _} = Sentinel.OperationalReports.Catalog.synchronize(id)
         :ok
       end)
 
