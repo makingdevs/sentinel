@@ -373,7 +373,7 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
   end
 
   @tag :daily
-  test "daily removes a stopped camera from every result and preserves its range history", %{
+  test "daily preserves images across runtime changes and removes explicitly disabled cameras", %{
     conn: conn,
     pipelines: pipelines
   } do
@@ -411,9 +411,27 @@ defmodule SentinelWeb.VisitorCountingLiveTest do
     assert has_element?(view, "#visitor-reset-selection")
 
     {owner, pipeline} = Map.fetch!(pipelines, "division-1")
-    send(owner, {:analytics_status, pipeline, :loading})
-    _ = :sys.get_state(owner)
-    assert Manager.status("division-1") == :loading
+
+    for status <- [:loading, :saturated, :active] do
+      send(owner, {:analytics_status, pipeline, status})
+      _ = :sys.get_state(owner)
+      assert Manager.status("division-1") == status
+      send(view.pid, {:visitor_status, "division-1", status})
+      _ = :sys.get_state(view.pid)
+      refute has_element?(view, "#visitor-loading")
+
+      # A real persisted-history refresh must keep the same pictures and selection,
+      # even when the processor is temporarily loading or saturated.
+      send(view.pid, {:passage_saved, active.id})
+      flush_refresh(view)
+      render_async(view, 5_000)
+      assert has_element?(view, "#passage-link-#{active.id}")
+      assert has_element?(view, "#visitor-reset-selection")
+      assert has_element?(view, "#entry-total dd", "1")
+      refute has_element?(view, "#visitor-selection-notice")
+    end
+
+    assert {:ok, _} = VisitorCounting.configure_rule("division-1", %{enabled: false})
     flush_refresh(view)
     render_async(view, 5_000)
     assert has_element?(view, "#visitor-selection-notice")

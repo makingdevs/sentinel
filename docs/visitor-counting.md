@@ -153,6 +153,12 @@ por cruce guardado. Las capturas nuevas se agrupan por hora de recepción de
 la imagen y las históricas por hora del cruce. El modo **Rango de fechas**
 sigue disponible.
 
+La vista diaria incluye cámaras no archivadas con el conteo habilitado en su
+configuración. Las fotos ya guardadas permanecen visibles durante una recarga,
+saturación o reconexión del procesador; estos estados temporales no recargan la
+galería. Deshabilitar explícitamente el conteo o archivar la cámara sí la excluye
+de la vista diaria. Su historial permanece consultable en Rango de fechas.
+
 La detección y el seguimiento usan el canal secundario. Si se habilita la
 captura primaria, el contador guarda un JPEG del cuadro completo a resolución
 nativa. Selecciona la recepción primaria más reciente hasta 750 ms antes

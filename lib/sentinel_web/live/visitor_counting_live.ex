@@ -10,7 +10,6 @@ defmodule SentinelWeb.VisitorCountingLive do
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_events")
       Phoenix.PubSub.subscribe(Sentinel.PubSub, "camera_catalog")
-      Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_status")
       Phoenix.PubSub.subscribe(Sentinel.PubSub, "visitor_rules")
       Process.send_after(self(), :retention_refresh, 60_000)
     end
@@ -194,8 +193,8 @@ defmodule SentinelWeb.VisitorCountingLive do
   @impl true
   def handle_info({:camera_changed, _id}, socket), do: {:noreply, refresh(socket)}
 
-  def handle_info({:visitor_status, _id, _status}, socket),
-    do: {:noreply, schedule_refresh(socket)}
+  # Processor reconnects do not change persisted history or require an image reload.
+  def handle_info({:visitor_status, _id, _status}, socket), do: {:noreply, socket}
 
   def handle_info({:rule_changed, _id}, socket), do: {:noreply, schedule_refresh(socket)}
 
@@ -258,7 +257,7 @@ defmodule SentinelWeb.VisitorCountingLive do
   end
 
   defp load(filters, params, page, group_page, event_id) do
-    eligible_ids = VisitorCounting.active_camera_ids()
+    eligible_ids = VisitorCounting.enabled_camera_ids()
     metadata = camera_metadata(Monitoring.list_cameras(include_archived: true))
 
     query = %{

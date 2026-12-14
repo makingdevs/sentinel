@@ -21,6 +21,22 @@ defmodule Sentinel.VisitorCounting.ContextTest do
     %{root: root}
   end
 
+  test "daily eligibility depends on enabled configuration and archive status, not a running processor" do
+    assert {:ok, _} = VisitorCounting.configure_rule("division-1", %{enabled: true})
+    assert {:ok, _} = VisitorCounting.configure_rule("division-2", %{enabled: true})
+
+    Sentinel.Monitoring.Camera
+    |> Repo.get!("division-2")
+    |> Ecto.Changeset.change(archived_at: DateTime.utc_now())
+    |> Repo.update!()
+
+    assert VisitorCounting.enabled_camera_ids() == ["division-1"]
+    assert VisitorCounting.active_camera_ids() == []
+
+    assert {:ok, _} = VisitorCounting.configure_rule("division-1", %{enabled: false})
+    assert VisitorCounting.enabled_camera_ids() == []
+  end
+
   test "validates camera, normalized geometry and versions settings" do
     assert {:error, _} = VisitorCounting.configure_rule("missing", %{})
     assert {:error, _} = VisitorCounting.configure_rule("division-1", %{x1: -1})

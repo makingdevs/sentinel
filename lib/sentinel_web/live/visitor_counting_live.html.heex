@@ -283,9 +283,9 @@
         class="col-span-full hidden py-6 text-center text-sm text-slate-500 only:block"
       >
         <%= if @filters.camera_id != "" do %>
-          La cámara seleccionada debe estar contando y tener imágenes guardadas para este día y dirección.
+          La cámara seleccionada debe tener el conteo habilitado e imágenes guardadas para este día y dirección.
         <% else %>
-          No hay imágenes guardadas de cámaras con conteo activo para este día y dirección.
+          No hay imágenes guardadas de cámaras con conteo habilitado para este día y dirección.
         <% end %>
       </p>
       <div :for={{dom_id, group} <- @streams.groups} id={dom_id}>
@@ -352,7 +352,7 @@
       class="col-span-full hidden rounded-2xl border border-dashed border-slate-700 p-12 text-center text-slate-500 only:block"
     >
       <%= if @filters.mode == "daily" and @image_count == 0 do %>
-        No hay imágenes de cámaras con conteo activo para los filtros seleccionados.
+        No hay imágenes de cámaras con conteo habilitado para los filtros seleccionados.
       <% else %>
         No hay cruces guardados para este periodo.
       <% end %>
