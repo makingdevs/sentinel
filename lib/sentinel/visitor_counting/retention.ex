@@ -52,6 +52,7 @@ defmodule Sentinel.VisitorCounting.Retention do
           Repo.transaction(fn ->
             events = Repo.all(from(e in query, lock: "FOR UPDATE SKIP LOCKED"))
             ids = Enum.map(events, & &1.id)
+            Sentinel.OperationalReports.Archive.preserve!(ids)
             Repo.delete_all(from(e in PassageEvent, where: e.id in ^ids))
             Enum.map(events, & &1.snapshot_key)
           end)

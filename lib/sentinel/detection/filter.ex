@@ -31,6 +31,7 @@ defmodule Sentinel.Detection.Filter do
        counting_rule: opts.counting_rule,
        tracker: Sentinel.VisitorCounting.Tracker.new(),
        tracking_session: Ecto.UUID.generate(),
+       inflight_at: nil,
        inflight_frame: nil,
        generation: opts.generation,
        worker: nil,
@@ -262,6 +263,8 @@ defmodule Sentinel.Detection.Filter do
       %{engine: state.engine, generation: state.generation}
     )
 
+    if valid?, do: record_coverage(state, captured)
+
     {crossing_actions, state} = if valid?, do: count_result(objects, state), else: {[], state}
 
     state = %{
@@ -441,12 +444,43 @@ defmodule Sentinel.Detection.Filter do
     %{
       state
       | busy: frame.frame_id,
+        inflight_at: frame.crossed_at,
         inflight_frame: counting_frame(state.counting_rule, frame),
         inflight_format: {frame.width, frame.height},
         inflight_epoch: state.observation_epoch,
         last_started: System.monotonic_time(:millisecond),
         timer: timer
     }
+  end
+
+  defp record_coverage(state, captured) do
+    fresh? = System.monotonic_time(:millisecond) - captured <= Detection.get(:max_box_age_ms, 500)
+
+    if fresh? and state.inflight_at do
+      if state.counting_rule do
+        rule = state.counting_rule
+
+        Sentinel.OperationalReports.Coverage.observe(
+          rule.camera_id,
+          "crossings",
+          rule.revision,
+          {state.generation, state.inflight_epoch},
+          state.inflight_at,
+          captured
+        )
+      end
+
+      if state.camera_id && state.zones && state.zones.capture_enabled do
+        Sentinel.OperationalReports.Coverage.observe(
+          state.camera_id,
+          "areas",
+          state.zones.revision,
+          {state.generation, state.inflight_epoch},
+          state.inflight_at,
+          captured
+        )
+      end
+    end
   end
 
   defp counting_frame(nil, _frame), do: nil

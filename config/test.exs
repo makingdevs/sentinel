@@ -1,5 +1,7 @@
 import Config
 
+config :sentinel, :operational_coverage_enabled, false
+
 config :sentinel, :visitor_counting, start_manager: false
 config :sentinel, :area_captures, start_manager: false
 

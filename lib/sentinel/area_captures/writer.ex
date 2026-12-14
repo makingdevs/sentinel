@@ -32,11 +32,14 @@ defmodule Sentinel.AreaCaptures.Writer do
       wake(table)
       :ok
     else
+      Sentinel.OperationalReports.Coverage.invalidate(packet.camera_id, "areas", packet.at)
       metric(table, :saturated)
       {:error, :saturated}
     end
   rescue
-    ArgumentError -> {:error, :unavailable}
+    ArgumentError ->
+      Sentinel.OperationalReports.Coverage.invalidate(packet.camera_id, "areas", packet.at)
+      {:error, :unavailable}
   end
 
   # Keep one notification outstanding while draining, including IO and retry waits.
@@ -167,6 +170,7 @@ defmodule Sentinel.AreaCaptures.Writer do
           {:noreply, %{state | waiting: key}}
         else
           :ets.delete(state.table, key)
+          Sentinel.OperationalReports.Coverage.invalidate(packet.camera_id, "areas", packet.at)
           metric(state.table, :discarded)
 
           Phoenix.PubSub.broadcast(

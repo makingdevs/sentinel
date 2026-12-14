@@ -25,11 +25,23 @@ defmodule Sentinel.VisitorCounting.Writer do
         :ok
 
       true ->
+        Sentinel.OperationalReports.Coverage.invalidate(
+          event.attrs.camera_id,
+          "crossings",
+          event.attrs.crossed_at
+        )
+
         metric(event.attrs.camera_id, :dropped)
         {:error, :saturated}
     end
   rescue
     ArgumentError ->
+      Sentinel.OperationalReports.Coverage.invalidate(
+        event.attrs.camera_id,
+        "crossings",
+        event.attrs.crossed_at
+      )
+
       :telemetry.execute([:sentinel, :visitor_counting, :write], %{dropped: 1}, %{
         camera_id: event.attrs.camera_id,
         reason: :writer_unavailable
@@ -114,6 +126,13 @@ defmodule Sentinel.VisitorCounting.Writer do
 
               true ->
                 :ets.delete(@table, key)
+
+                Sentinel.OperationalReports.Coverage.invalidate(
+                  event.attrs.camera_id,
+                  "crossings",
+                  event.attrs.crossed_at
+                )
+
                 metric(event.attrs.camera_id, :dropped)
 
                 Logger.warning("Visitor snapshot discarded after three failed writes",
