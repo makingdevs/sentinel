@@ -3,14 +3,20 @@ defmodule Sentinel.VisitorCounting.Timeline do
   alias Sentinel.Repo
 
   @page_size 24
+  @restriction Sentinel.OperationalReports.History.sql(
+                 "images.image_at",
+                 "images.rule_revision",
+                 6
+               )
   @filtered """
   SELECT id, camera_id, direction, COALESCE(snapshot_received_at, crossed_at) AS image_at
-  FROM passage_events
+  FROM (SELECT *, COALESCE(snapshot_received_at, crossed_at) AS image_at FROM passage_events) images
   WHERE COALESCE(snapshot_received_at, crossed_at) >= $1
     AND COALESCE(snapshot_received_at, crossed_at) < $2
     AND ($3::text IS NULL OR camera_id = $3)
     AND ($4::text IS NULL OR direction = $4)
     AND ($5::text[] IS NULL OR camera_id = ANY($5))
+    AND #{@restriction}
   """
   @groups """
   WITH filtered AS (
@@ -60,7 +66,7 @@ defmodule Sentinel.VisitorCounting.Timeline do
              @groups <>
                """
                SELECT camera_id, started_at, ended_at, image_count, anchor_id, count(*) OVER ()
-               FROM groups ORDER BY started_at, camera_id, anchor_id LIMIT 24 OFFSET $6
+               FROM groups ORDER BY started_at, camera_id, anchor_id LIMIT 24 OFFSET $13
                """,
              params ++ [offset(page)]
            ),
@@ -123,7 +129,7 @@ defmodule Sentinel.VisitorCounting.Timeline do
     with {:ok, params} <- params(day, filters),
          {:ok, result} <-
            Repo.query(
-             @groups <> "SELECT camera_id, started_at, ended_at FROM groups WHERE anchor_id = $6",
+             @groups <> "SELECT camera_id, started_at, ended_at FROM groups WHERE anchor_id = $13",
              params ++ [id]
            ) do
       case result.rows do
@@ -172,7 +178,7 @@ defmodule Sentinel.VisitorCounting.Timeline do
                  SELECT n.id, n.image_at FROM numbered n JOIN groups g
                    ON n.camera_id = g.camera_id AND n.group_number = g.group_number
                  WHERE #{predicate}
-                 ORDER BY n.image_at DESC, n.id DESC LIMIT $#{6 + length(selection_params)} OFFSET $#{7 + length(selection_params)}
+                 ORDER BY n.image_at DESC, n.id DESC LIMIT $#{13 + length(selection_params)} OFFSET $#{14 + length(selection_params)}
                )
                SELECT e.* FROM page JOIN passage_events e ON e.id = page.id
                ORDER BY page.image_at DESC, page.id DESC
@@ -193,7 +199,7 @@ defmodule Sentinel.VisitorCounting.Timeline do
        when is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807 do
     if DateTime.compare(start_at, end_at) != :gt,
       do:
-        {:ok, "g.anchor_id = $6 AND n.image_at >= $7 AND n.image_at <= $8",
+        {:ok, "g.anchor_id = $13 AND n.image_at >= $14 AND n.image_at <= $15",
          [id, DateTime.to_naive(start_at), DateTime.to_naive(end_at)]},
       else: {:error, :invalid_selection}
   end
@@ -201,10 +207,10 @@ defmodule Sentinel.VisitorCounting.Timeline do
   defp selection(nil), do: {:ok, "true", []}
 
   defp selection({:group, id}) when is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807,
-    do: {:ok, "g.anchor_id = $6", [id]}
+    do: {:ok, "g.anchor_id = $13", [id]}
 
   defp selection({:bin, bin}) when is_integer(bin) and bin in 0..287,
-    do: {:ok, "floor(extract(epoch FROM (n.image_at - $1)) / 300)::integer = $6", [bin]}
+    do: {:ok, "floor(extract(epoch FROM (n.image_at - $1)) / 300)::integer = $13", [bin]}
 
   defp selection(_), do: {:error, :invalid_selection}
 
@@ -223,7 +229,7 @@ defmodule Sentinel.VisitorCounting.Timeline do
            blank(camera),
            blank(direction),
            camera_ids
-         ]}
+         ] ++ Sentinel.OperationalReports.History.sql_params(filters)}
       else
         {:error, :invalid_filters}
       end

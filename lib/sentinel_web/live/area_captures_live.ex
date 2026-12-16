@@ -2,7 +2,8 @@ defmodule SentinelWeb.AreaCapturesLive do
   use SentinelWeb, :live_view
   alias Sentinel.{AreaCaptures, LocalTime, Monitoring}
   alias Sentinel.AreaCaptures.{Filters, Timeline}
-  @keys ~w(camera_id zone_id from until operational branch_id as_of hour)
+
+  @keys ~w(camera_id zone_id from until scope interval_from interval_until operational branch_id as_of hour)
 
   @impl true
   def mount(_, _, socket) do
@@ -103,7 +104,13 @@ defmodule SentinelWeb.AreaCapturesLive do
   @impl true
   def handle_event("filter", %{"filters" => attrs}, socket) do
     attrs =
-      Map.merge(Map.take(socket.assigns.params, ~w(operational branch_id as_of hour)), attrs)
+      Map.merge(
+        Map.take(
+          socket.assigns.params,
+          ~w(scope interval_from interval_until operational branch_id as_of hour)
+        ),
+        attrs
+      )
 
     cs = Filters.changeset(attrs)
 
@@ -285,7 +292,7 @@ defmodule SentinelWeb.AreaCapturesLive do
         "#{camera_name(names, camera.camera_id)}: #{camera.count}"
       end)
 
-    "#{LocalTime.format(bin.from)} – #{LocalTime.format(bin.until)} CST · #{capture_count(bin.count)}. #{cameras}"
+    "#{LocalTime.display(bin.from)} – #{LocalTime.display(bin.until)} CST · #{capture_count(bin.count)}. #{cameras}"
   end
 
   defp chart_ticks(activity) do

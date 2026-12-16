@@ -14,6 +14,13 @@
   <p class="mb-6 max-w-3xl text-sm leading-6 text-slate-400">
     Cada registro es un cruce guardado. Consulta las pérdidas en la configuración de la cámara. Horario de Ciudad de México (CST).
   </p>
+  <p
+    :if={@filters.operational or @filters.scope != "legacy"}
+    id="visitor-evidence-scope"
+    class="mb-5 rounded-xl border border-white/10 p-4 text-xs leading-6 text-slate-400"
+  >
+    Detalle limitado al corte y selección recibidos. Solo están disponibles registros e imágenes conservados; los cruces archivados del reporte pueden superar este detalle cuando sus fotos ya fueron eliminadas.
+  </p>
   <.modal
     :if={@event_id}
     id="event-viewer"
@@ -195,7 +202,7 @@
   >
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 class="font-semibold">Actividad del {@filters.day}</h2><p class="mt-1 text-xs text-slate-400">
+        <h2 class="font-semibold">Actividad del {LocalTime.display_date(@filters.day)}</h2><p class="mt-1 text-xs text-slate-400">
           {image_count_text(@image_count)} · {@group_count} {if @group_count == 1,
             do: "grupo",
             else: "grupos"} · intervalos de 5 minutos · CST
@@ -300,7 +307,7 @@
           <span class="mt-2 block text-xs tabular-nums text-slate-400">
             <time
               datetime={DateTime.to_iso8601(group.ended_at)}
-              title={LocalTime.format(group.ended_at) <> " CST"}
+              title={LocalTime.display(group.ended_at) <> " CST"}
             >
               {LocalTime.relative(group.ended_at, @now)}
             </time>
@@ -369,12 +376,12 @@
             <%= if @filters.mode == "daily" do %>
               <time
                 datetime={DateTime.to_iso8601(image_at(event))}
-                title={LocalTime.format(image_at(event)) <> " CST"}
+                title={LocalTime.display(image_at(event)) <> " CST"}
               >
                 {LocalTime.relative(image_at(event), @now)}
               </time>
             <% else %>
-              {LocalTime.format(event.crossed_at)} CST
+              {LocalTime.display(event.crossed_at)} CST
             <% end %>
           </p>
           <p class="mt-1 text-xs text-slate-500">

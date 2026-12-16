@@ -16,6 +16,22 @@ defmodule Sentinel.LocalTime do
   def format(datetime, pattern \\ "%Y-%m-%d %H:%M:%S"),
     do: datetime |> local_naive() |> Calendar.strftime(pattern)
 
+  @weekdays ~w(lunes martes miércoles jueves viernes sábado domingo)
+  @months ~w(enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre)
+
+  @doc "Full Spanish calendar date; machine-facing ISO formatting stays unchanged."
+  def display_date(%Date{} = date) do
+    "#{Enum.at(@weekdays, Date.day_of_week(date) - 1)} #{date.day} #{Enum.at(@months, date.month - 1)} #{date.year}"
+  end
+
+  def display_date(%DateTime{} = datetime), do: datetime |> date() |> display_date()
+
+  def display_date(value) when is_binary(value),
+    do: value |> Date.from_iso8601!() |> display_date()
+
+  def display(datetime), do: display_date(datetime) <> " · " <> format(datetime, "%H:%M:%S")
+  def display_range(from, until), do: display_date(from) <> " al " <> display_date(until)
+
   def relative(datetime, now) do
     seconds = max(0, DateTime.diff(now, datetime))
     days = Date.diff(date(now), date(datetime))

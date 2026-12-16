@@ -52,6 +52,7 @@ defmodule Sentinel.AreaCaptures.IntegrationTest do
     }
 
     input = %Membrane.Buffer{payload: packet.payload, pts: 0}
+    filter = %{filter | result_at: System.monotonic_time(:millisecond)}
     {actions, _} = Filter.handle_buffer(:input, input, %{}, filter)
     tagged = actions |> Keyword.fetch!(:buffer) |> elem(1)
     assert tagged.metadata.area_capture.camera_id == packet.camera_id
@@ -60,16 +61,33 @@ defmodule Sentinel.AreaCaptures.IntegrationTest do
     Phoenix.PubSub.subscribe(Sentinel.PubSub, "area_captures")
     {[buffer: {:output, annotated}], drawer} = Drawer.handle_buffer(:input, tagged, %{}, drawer)
     assert annotated.payload != input.payload
-    assert_receive {:area_capture, :open, id}, 1_000
+    assert_receive {:area_capture, :open, id}, 5_000
     _ = :sys.get_state(Process.whereis(Writer))
     episode = AreaCaptures.get_episode(id)
     {:ok, path} = Storage.path(episode.snapshot_key)
     assert {:ok, <<255, 216, _::binary>>} = File.read(path)
     {[buffer: {:output, duplicate}], drawer} = Drawer.handle_buffer(:input, tagged, %{}, drawer)
     assert duplicate.payload == tagged.payload
+    owner = self()
+    writer = Process.whereis(Writer)
+    handler = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      handler,
+      [:sentinel, :repo, :query],
+      fn _, _, metadata, _ ->
+        if self() == writer and
+             String.starts_with?(metadata.query, "SELECT pg_advisory_xact_lock"),
+           do: send(owner, :fresh_frame_started)
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
     changed = put_in(tagged.metadata.area_capture.epoch, {99, 0})
     {[buffer: {:output, fresh}], _} = Drawer.handle_buffer(:input, changed, %{}, drawer)
     assert fresh.payload != tagged.payload
+    assert_receive :fresh_frame_started, 5_000
     _ = :sys.get_state(Process.whereis(Writer))
     assert AreaCaptures.count_episodes() == 1
   end

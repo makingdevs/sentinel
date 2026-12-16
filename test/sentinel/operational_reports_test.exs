@@ -69,6 +69,66 @@ defmodule Sentinel.OperationalReportsTest do
     end
   end
 
+  test "area rhythm combines initial and additional images by zone and operational hour" do
+    source = operational_source()
+    zone_a = Ecto.UUID.generate()
+    zone_b = Ecto.UUID.generate()
+
+    Repo.update_all(from(s in Sentinel.OperationalReports.Source, where: s.id == ^source.id),
+      set: [zone_revision: 1]
+    )
+
+    current_episode =
+      episode_fixture(%{
+        camera_id: source.camera_id,
+        zone_id: zone_a,
+        zone_name: "Entrada",
+        zone_revision: 1,
+        started_at: @day,
+        last_seen_at: DateTime.add(@day, 3600),
+        ended_at: DateTime.add(@day, 3600)
+      })
+
+    image_fixture(current_episode, %{captured_at: DateTime.add(@day, 3600)})
+
+    previous_episode =
+      episode_fixture(%{
+        camera_id: source.camera_id,
+        zone_id: zone_b,
+        zone_name: "Caja",
+        zone_revision: 1,
+        started_at: DateTime.add(@day, -3600),
+        last_seen_at: DateTime.add(@day, 3600),
+        ended_at: DateTime.add(@day, 3600)
+      })
+
+    image_fixture(previous_episode, %{captured_at: @day})
+
+    assert {:ok, data} =
+             report(%{
+               "granularity" => "hour",
+               "branch_id" => to_string(source.branch_id),
+               "camera_id" => source.camera_id
+             })
+
+    assert [
+             %{key: "2026-12-10 08:00", photos: 2, initial: 1, additional: 1},
+             %{key: "2026-12-10 09:00", photos: 1, initial: 0, additional: 1}
+           ] =
+             data.area_rhythm.series
+
+    assert Enum.map(data.area_rhythm.zones, & &1.zone_id) |> Enum.sort() ==
+             Enum.sort([zone_a, zone_b])
+
+    chart = SentinelWeb.OperationsChart.build_areas(data)
+    assert chart.unit == "Fotos de áreas por hora"
+    assert length(chart.branches) == 2
+
+    csv = Sentinel.OperationalReports.CSV.encode(data)
+    assert csv =~ ~s("area_rhythm")
+    assert csv =~ ~s("photos",1,"fotos de áreas")
+  end
+
   test "equivalent weekday comparison, zero base and partial cutoff remain explicit" do
     source = operational_source()
     operational_event(source.camera_id, ~U[2026-12-03 14:00:00.000000Z])
@@ -156,5 +216,44 @@ defmodule Sentinel.OperationalReportsTest do
 
     assert Sentinel.AreaCaptures.count_images(area_query) == 1
     assert {:ok, %{total: 1}} = Sentinel.AreaCaptures.Timeline.activity(area_query)
+  end
+
+  test "bounded densities distinguish image and event clocks and include additional photos from older episodes" do
+    source = operational_source()
+
+    Repo.update_all(from(s in Sentinel.OperationalReports.Source, where: s.id == ^source.id),
+      set: [zone_revision: 1]
+    )
+
+    operational_event(source.camera_id, @day, %{
+      snapshot_received_at: DateTime.add(@day, 3601),
+      snapshot_quality: "primary",
+      snapshot_width: 10,
+      snapshot_height: 10
+    })
+
+    old =
+      episode_fixture(%{
+        camera_id: source.camera_id,
+        started_at: DateTime.add(@day, -3600),
+        last_seen_at: @day
+      })
+
+    image_fixture(old, %{captured_at: DateTime.add(@day, 3601)})
+    assert {:ok, data} = report()
+    assert length(data.image_density) == 288
+    assert length(data.hourly_analysis) == 24
+    assert Enum.sum(Enum.map(data.image_density, & &1["count"])) == 1
+    assert Enum.sum(Enum.map(data.area_density, & &1["count"])) == 1
+    assert Enum.at(data.hourly_analysis, 8)["crossings"] == 1
+    assert Enum.at(data.hourly_analysis, 9)["additional"] == 1
+    refute Enum.at(data.hourly_analysis, 7)["in_scope"]
+    assert {:ok, cut} = report(%{"as_of" => "2026-12-10T15:00:00Z"})
+    assert cut.summary.crossings == 1
+    assert Enum.sum(Enum.map(cut.image_density, & &1["count"])) == 0
+    assert Enum.sum(Enum.map(cut.area_density, & &1["count"])) == 0
+    assert {:ok, range} = report(%{"from" => "2026-09-11", "until" => "2026-12-12"})
+    assert length(range.image_density) <= 288
+    assert length(range.area_density) <= 288
   end
 end

@@ -2,7 +2,8 @@ defmodule SentinelWeb.VisitorCountingLive do
   use SentinelWeb, :live_view
   alias Sentinel.{LocalTime, Monitoring, VisitorCounting}
   alias Sentinel.VisitorCounting.{Filters, Timeline}
-  @filter_keys ~w(camera_id direction from until mode day operational branch_id as_of hour)
+
+  @filter_keys ~w(camera_id direction from until mode day scope interval_from interval_until operational branch_id as_of hour)
   @state_keys @filter_keys ++ ~w(page group_page group bin selection_from selection_until)
 
   @impl true
@@ -139,7 +140,13 @@ defmodule SentinelWeb.VisitorCountingLive do
   @impl true
   def handle_event("filter", %{"filters" => attrs}, socket) do
     attrs =
-      Map.merge(Map.take(socket.assigns.url_params, ~w(operational branch_id as_of hour)), attrs)
+      Map.merge(
+        Map.take(
+          socket.assigns.url_params,
+          ~w(scope interval_from interval_until operational branch_id as_of hour)
+        ),
+        attrs
+      )
 
     changeset = Filters.changeset(attrs)
 
@@ -259,11 +266,12 @@ defmodule SentinelWeb.VisitorCountingLive do
     eligible_ids = VisitorCounting.enabled_camera_ids()
     metadata = camera_metadata(Monitoring.list_cameras(include_archived: true))
 
-    query = %{
-      "camera_id" => filters.camera_id,
-      "direction" => filters.direction,
-      "camera_ids" => eligible_ids
-    }
+    query =
+      Map.merge(Filters.query(filters), %{
+        "camera_id" => filters.camera_id,
+        "direction" => filters.direction,
+        "camera_ids" => eligible_ids
+      })
 
     with {:ok, activity} <- Timeline.activity(filters.day, query, group_page),
          {:ok, totals} <- Timeline.totals(filters.day, query) do
@@ -483,9 +491,9 @@ defmodule SentinelWeb.VisitorCountingLive do
       <p :if={@event.snapshot_fallback_reason}>
         Motivo: {fallback_label(@event.snapshot_fallback_reason)}
       </p>
-      <p :if={@detail}>Cruce: {Sentinel.LocalTime.format(@event.crossed_at)} CST</p>
+      <p :if={@detail}>Cruce: {Sentinel.LocalTime.display(@event.crossed_at)} CST</p>
       <p :if={!@relative and @event.snapshot_received_at}>
-        Imagen recibida: {Sentinel.LocalTime.format(@event.snapshot_received_at)} CST
+        Imagen recibida: {Sentinel.LocalTime.display(@event.snapshot_received_at)} CST
       </p>
       <p :if={!@event.snapshot_received_at}>Hora de recepción y dimensiones desconocidas.</p>
       <p :if={@detail and @event.snapshot_quality == "primary"}>

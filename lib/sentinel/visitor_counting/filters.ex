@@ -8,6 +8,9 @@ defmodule Sentinel.VisitorCounting.Filters do
     field :direction, :string, default: ""
     field :mode, :string, default: "range"
     field :day, :date
+    field :scope, :string, default: "legacy"
+    field :interval_from, :utc_datetime_usec
+    field :interval_until, :utc_datetime_usec
     field :operational, :boolean, default: false
     field :branch_id, :string, default: ""
     field :as_of, :utc_datetime_usec
@@ -29,6 +32,9 @@ defmodule Sentinel.VisitorCounting.Filters do
         :until,
         :mode,
         :day,
+        :scope,
+        :interval_from,
+        :interval_until,
         :operational,
         :branch_id,
         :as_of,
@@ -39,20 +45,21 @@ defmodule Sentinel.VisitorCounting.Filters do
     |> validate_required([:from, :until, :day, :mode])
     |> validate_inclusion(:mode, ["daily", "range"])
     |> validate_inclusion(:direction, ["", "entry", "exit"])
-    |> validate_change(:camera_id, fn :camera_id, id ->
-      if id == "" or (is_binary(id) and Sentinel.Monitoring.get_camera(id) != nil),
-        do: [],
-        else: [camera_id: "es inválida"]
-    end)
+    |> validate_length(:camera_id, max: 128)
+    |> validate_format(:camera_id, ~r/\A[a-zA-Z0-9_.-]*\z/)
     |> validate_length(:branch_id, max: 20)
     |> validate_format(:branch_id, ~r/\A[0-9]*\z/)
-    |> validate_number(:hour, greater_than_or_equal_to: 8, less_than: 21)
+    |> validate_number(:hour, greater_than_or_equal_to: 0, less_than: 24)
+    |> validate_inclusion(:scope, ~w(legacy activity images operational))
     |> require_cutoff()
+    |> Sentinel.OperationalReports.History.validate_scope()
     |> validate_range()
   end
 
   defp require_cutoff(cs) do
-    if get_field(cs, :operational), do: validate_required(cs, [:as_of]), else: cs
+    if get_field(cs, :operational) or get_field(cs, :scope) != "legacy",
+      do: validate_required(cs, [:as_of]),
+      else: cs
   end
 
   defp validate_range(changeset) do
@@ -75,6 +82,9 @@ defmodule Sentinel.VisitorCounting.Filters do
 
   def query(filters) do
     %{
+      "scope" => filters.scope,
+      "interval_from" => filters.interval_from,
+      "interval_until" => filters.interval_until,
       "operational" => filters.operational,
       "branch_id" => filters.branch_id,
       "as_of" => filters.as_of,

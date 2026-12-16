@@ -110,12 +110,37 @@ defmodule Sentinel.VisitorCounting do
   end
 
   def event_query(filters) do
+    images? = filters["scope"] == "images"
+
     Enum.reduce(filters, PassageEvent, fn
-      {"camera_id", id}, q when is_binary(id) and id != "" -> where(q, [e], e.camera_id == ^id)
-      {"direction", dir}, q when dir in ~w(entry exit) -> where(q, [e], e.direction == ^dir)
-      {"from", %DateTime{} = date}, q -> where(q, [e], e.crossed_at >= ^date)
-      {"until", %DateTime{} = date}, q -> where(q, [e], e.crossed_at < ^date)
-      _, q -> q
+      {"camera_id", id}, q when is_binary(id) and id != "" ->
+        where(q, [e], e.camera_id == ^id)
+
+      {"direction", dir}, q when dir in ~w(entry exit) ->
+        where(q, [e], e.direction == ^dir)
+
+      {"from", %DateTime{} = date}, q ->
+        if images?,
+          do:
+            where(
+              q,
+              [e],
+              fragment("COALESCE(?, ?)", e.snapshot_received_at, e.crossed_at) >= ^date
+            ),
+          else: where(q, [e], e.crossed_at >= ^date)
+
+      {"until", %DateTime{} = date}, q ->
+        if images?,
+          do:
+            where(
+              q,
+              [e],
+              fragment("COALESCE(?, ?)", e.snapshot_received_at, e.crossed_at) < ^date
+            ),
+          else: where(q, [e], e.crossed_at < ^date)
+
+      _, q ->
+        q
     end)
     |> Sentinel.OperationalReports.History.restrict(filters, :crossed_at, :rule_revision)
   end

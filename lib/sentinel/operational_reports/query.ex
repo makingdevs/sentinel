@@ -130,10 +130,10 @@ defmodule Sentinel.OperationalReports.Query do
         AND (NOT w.certified OR e.zone_revision=w.zone_revision)
       WHERE ($7::text='' OR e.zone_id=$7)
     ), photos AS (
-      SELECT e.camera_id,e.zone_id,e.zone_revision,e.started_at captured_at,e.id::text image_id FROM selected_episodes e WHERE e.started_at >= $3 AND e.started_at < $2
+      SELECT e.camera_id,e.zone_id,e.zone_name,e.zone_revision,e.started_at captured_at,e.id::text image_id, 'initial'::text origin FROM selected_episodes e WHERE e.started_at >= $3 AND e.started_at < $2
       UNION ALL
-      SELECT e.camera_id,e.zone_id,e.zone_revision,i.captured_at,
-        e.id::text||'-'||i.id::text
+      SELECT e.camera_id,e.zone_id,e.zone_name,e.zone_revision,i.captured_at,
+        e.id::text||'-'||i.id::text, 'additional'
       FROM area_capture_images i JOIN selected_episodes e ON e.id=i.episode_id
       WHERE i.captured_at >= $3 AND i.captured_at < $2
     ), area_photos AS (
@@ -144,8 +144,63 @@ defmodule Sentinel.OperationalReports.Query do
         AND (NOT w.certified OR p.zone_revision=w.zone_revision)
       WHERE ($7::text='' OR p.zone_id=$7)
       GROUP BY w.period,w.camera_id,w.branch_id,p.zone_id,p.zone_revision
+    ), density_window AS (
+      SELECT $1::timestamp start_at, $2::timestamp end_at,
+        greatest(300,ceil(extract(epoch FROM ($2::timestamp-$1::timestamp))/288.0))::bigint step
+    ), photo_observations AS MATERIALIZED (
+      SELECT p.*, w.local_hour,w.local_day,w.branch_id FROM photos p JOIN valid_windows w
+        ON w.period='current' AND w.camera_id=p.camera_id
+        AND date_trunc('hour',p.captured_at)=date_trunc('hour',w.start_at)
+        AND p.captured_at>=w.start_at AND p.captured_at<w.end_at
+        AND (NOT w.certified OR p.zone_revision=w.zone_revision)
+      WHERE ($7::text='' OR p.zone_id=$7)
+    ), image_observations AS MATERIALIZED (
+      SELECT e.camera_id, coalesce(e.snapshot_received_at,e.crossed_at) captured_at
+      FROM passage_events e JOIN valid_windows w
+        ON w.period='current' AND w.camera_id=e.camera_id
+        AND date_trunc('hour',coalesce(e.snapshot_received_at,e.crossed_at))=date_trunc('hour',w.start_at)
+        AND coalesce(e.snapshot_received_at,e.crossed_at)>=w.start_at
+        AND coalesce(e.snapshot_received_at,e.crossed_at)<w.end_at
+        AND (NOT w.certified OR e.rule_revision=w.rule_revision)
+      WHERE w.rule_revision>0
+    ), density_observations AS (
+      SELECT 'crossings' kind,camera_id,captured_at FROM image_observations
+      UNION ALL SELECT 'areas',camera_id,captured_at FROM photo_observations
+    ), density_counts AS (
+      SELECT o.kind, floor(extract(epoch FROM (o.captured_at-d.start_at))/d.step)::int bin,
+        o.camera_id, count(*) total
+      FROM density_observations o CROSS JOIN density_window d GROUP BY 1,2,3
+    ), density_bins AS (
+      SELECT k.kind,n.bin,d.start_at+n.bin*d.step*interval '1 second' from_at,
+        least(d.end_at,d.start_at+(n.bin+1)*d.step*interval '1 second') until_at,
+        coalesce(sum(c.total),0)::bigint count,
+        coalesce(jsonb_agg(jsonb_build_object('camera_id',c.camera_id,'count',c.total)
+          ORDER BY c.camera_id) FILTER (WHERE c.camera_id IS NOT NULL),'[]'::jsonb) cameras
+      FROM density_window d CROSS JOIN (VALUES ('crossings'),('areas')) k(kind)
+      CROSS JOIN LATERAL generate_series(0,least(287,ceil(extract(epoch FROM (d.end_at-d.start_at))/d.step)::int-1)) n(bin)
+      LEFT JOIN density_counts c ON c.kind=k.kind AND c.bin=n.bin
+      GROUP BY k.kind,n.bin,d.start_at,d.end_at,d.step
+    ), hourly_photos AS (
+      SELECT local_hour, count(*) FILTER (WHERE origin='initial') initial,
+        count(*) FILTER (WHERE origin='additional') additional FROM photo_observations GROUP BY 1
+    ), area_rhythm AS (
+      SELECT camera_id,branch_id,zone_id,zone_name,zone_revision,local_day,local_hour,
+        count(*) photos,count(*) FILTER (WHERE origin='initial') initial,
+        count(*) FILTER (WHERE origin='additional') additional
+      FROM photo_observations
+      GROUP BY camera_id,branch_id,zone_id,zone_name,zone_revision,local_day,local_hour
+    ), hourly_crossings AS (
+      SELECT local_hour,sum(crossings) crossings FROM crossing_bins WHERE period='current' GROUP BY 1
+    ), hourly_analysis AS (
+      SELECT h.hour, h.hour>=8 AND h.hour<21 AS in_scope,
+        coalesce(c.crossings,0) crossings, coalesce(p.initial,0) initial,coalesce(p.additional,0) additional
+      FROM generate_series(0,23) h(hour) LEFT JOIN hourly_crossings c ON c.local_hour=h.hour
+      LEFT JOIN hourly_photos p ON p.local_hour=h.hour
     )
     SELECT jsonb_build_object(
+      'densities',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY kind,bin) FROM density_bins d),'[]'::jsonb),
+      'area_rhythm',coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY local_day,local_hour,camera_id,zone_id,zone_revision) FROM area_rhythm a),'[]'::jsonb),
+      'hourly_analysis',coalesce((SELECT jsonb_agg(to_jsonb(h) ORDER BY hour) FROM hourly_analysis h),'[]'::jsonb),
       'bins',coalesce((SELECT jsonb_agg(jsonb_build_array(period,camera_id,branch_id,certified,
         local_day,local_hour,rule_revision,opening_hour,closing_hour,crossings,expected_seconds,covered_seconds))
         FROM transport_bins),'[]'::jsonb),

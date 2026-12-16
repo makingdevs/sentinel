@@ -135,7 +135,7 @@
     El intervalo seleccionado no es válido. Se muestra todo el rango.
   </p>
   <p :if={@selection} id="area-selected-interval" class="mb-4 text-sm text-teal-200">
-    Mostrando capturas de {LocalTime.format(@selection.from)} a {LocalTime.format(
+    Mostrando capturas de {LocalTime.display(@selection.from)} a {LocalTime.display(
       @selection.until
     )} CST.
   </p>
@@ -211,7 +211,7 @@
             {camera_name(@camera_names, episode.camera_id)}
           </p>
           <p class="text-sm tabular-nums text-slate-300">
-            {LocalTime.format(episode.captured_at)}
+            {LocalTime.display(episode.captured_at)}
           </p>
           <p class="text-xs text-slate-400">{count_label(episode.counts)}</p>
         </div>
@@ -277,13 +277,13 @@
           <dl id="area-detail-metadata" class="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <div>
               <dt class="text-slate-400">Inicio del episodio {@episode.episode_id}</dt><dd>
-                {LocalTime.format(@episode.started_at)} CST
+                {LocalTime.display(@episode.started_at)} CST
               </dd>
             </div>
             <div>
               <dt class="text-slate-400">Fin</dt><dd>
                 {if @episode.ended_at,
-                  do: LocalTime.format(@episode.ended_at) <> " CST",
+                  do: LocalTime.display(@episode.ended_at) <> " CST",
                   else: "Abierto · pendiente de ausencia confirmada"}
               </dd>
             </div>
@@ -294,12 +294,12 @@
             </div>
             <div>
               <dt class="text-slate-400">Última presencia válida</dt><dd>
-                {LocalTime.format(@episode.last_seen_at)} CST
+                {LocalTime.display(@episode.last_seen_at)} CST
               </dd>
             </div>
             <div>
               <dt class="text-slate-400">Hora de captura</dt><dd>
-                {LocalTime.format(@episode.captured_at)} CST
+                {LocalTime.display(@episode.captured_at)} CST
               </dd>
             </div>
             <div>

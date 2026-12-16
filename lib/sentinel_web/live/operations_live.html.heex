@@ -57,7 +57,37 @@
       phx-disable-with="Consultando…"
     >Consultar</button>
   </.form>
-  <div class="mt-4 flex flex-wrap gap-3 text-sm">
+  <div class="mt-4 flex flex-wrap items-end gap-3 text-sm">
+    <button
+      id="operations-month-previous"
+      phx-click="month"
+      phx-value-offset="-1"
+      class="rounded-lg border border-white/10 px-4 py-2 text-teal-200 transition hover:bg-white/5"
+    >← Mes anterior</button>
+    <button
+      id="operations-month-next"
+      phx-click="month"
+      phx-value-offset="1"
+      disabled={
+        @form[:from].value &&
+          to_string(@form[:from].value) >=
+            Date.to_iso8601(Date.beginning_of_month(Sentinel.LocalTime.today()))
+      }
+      class="rounded-lg border border-white/10 px-4 py-2 text-teal-200 transition hover:bg-white/5 disabled:opacity-30"
+    >Mes siguiente →</button>
+    <.form for={@form} id="operations-day-form" phx-submit="day" class="flex items-end gap-2">
+      <.input
+        field={@form[:from]}
+        id="operations-day"
+        name="day"
+        type="date"
+        label="Explorar un día"
+      />
+      <button
+        id="operations-select-day"
+        class="mb-2 rounded-lg border border-white/10 px-4 py-2 text-teal-200 transition hover:bg-white/5"
+      >Ver día</button>
+    </.form>
     <button
       id="operations-week"
       phx-click="period"
@@ -69,7 +99,7 @@
       phx-click="period"
       phx-value-period="month"
       class="rounded-lg border border-white/10 px-4 py-2 text-teal-200 transition hover:bg-white/5"
-    >Este mes</button>
+    >Mes actual</button>
   </div>
   <p
     :if={@loading}
@@ -103,7 +133,9 @@
       class="my-6 flex flex-wrap items-center justify-between gap-4 text-sm text-slate-400"
     >
       <p>
-        {@report.from} a {@report.until} · corte {@report.as_of} · cobertura {@report.summary.quality}
+        {Sentinel.LocalTime.display_range(@report.from, @report.until)} · corte {SentinelWeb.ActivityComponents.format_time(
+          @report.as_of
+        )} · cobertura {@report.summary.quality}
       </p>
       <.link
         :if={!@loading && !@stale && !@error}
@@ -149,346 +181,35 @@
         <p class="mt-3 text-xs text-slate-400">No hay fuentes independientes de acceso</p>
       </article>
     </section>
-    <section
-      id="operations-timeline"
-      class="mt-7 rounded-2xl border border-white/10 bg-slate-900/50 p-5 sm:p-6"
-    >
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 class="text-lg font-semibold">Ritmo de la banqueta</h2>
-          <p class="mt-2 max-w-3xl text-sm text-slate-400">
-            Cruces registrados por sucursal, en ambas direcciones. Cada punto corresponde a un intervalo del periodo seleccionado.
-          </p>
-        </div>
-        <nav
-          id="operations-chart-granularity"
-          aria-label="Detalle temporal de la gráfica"
-          class="flex rounded-lg border border-white/10 bg-slate-950/60 p-1"
-        >
-          <.link
-            :for={{value, label} <- [{"day", "Por día"}, {"hour", "Por hora"}]}
-            id={"operations-chart-#{value}"}
-            patch={"/reports/operations?" <> URI.encode_query(Map.put(@report.filters, "granularity", value))}
-            aria-current={if(@report.filters["granularity"] == value, do: "true", else: "false")}
-            class={[
-              "rounded-md px-3 py-2 text-xs font-medium transition",
-              if(@report.filters["granularity"] == value,
-                do: "bg-teal-400/15 text-teal-200",
-                else: "text-slate-400 hover:bg-white/5 hover:text-white"
-              )
-            ]}
-          >{label}</.link>
-        </nav>
-      </div>
-      <div
-        id="operations-chart-legend"
-        class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3 text-xs"
-      >
-        <div
-          :for={branch <- @chart.branches}
-          id={"operations-chart-legend-#{branch.id}"}
-          class="flex items-center gap-2"
-        >
-          <span
-            class="h-2.5 w-2.5 rounded-full"
-            style={"background-color: #{branch.color}"}
-            aria-hidden="true"
-          ></span>
-          <span class="text-slate-300">{branch.label}</span>
-          <span class="font-semibold tabular-nums text-white">{branch.total} cruces</span>
-        </div>
-        <span class="flex items-center gap-2 text-slate-400"><span
-          class="w-5 border-t-2 border-dashed border-slate-300"
-          aria-hidden="true"
-        ></span>Total de sucursales</span>
-      </div>
-      <div
-        :if={@chart.peak}
-        id="operations-chart-peak"
-        class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-white/5 bg-white/[0.025] px-4 py-3 text-xs text-slate-400"
-      >
-        <span>Mayor registro {if(@report.filters["granularity"] == "hour",
-          do: "por hora",
-          else: "por día"
-        )}: <strong class="font-medium text-slate-100">{@chart.peak.key} CST</strong></span>
-        <span class="font-semibold tabular-nums text-teal-200">{@chart.peak.crossings} cruces en total</span>
-        <span>Cobertura del intervalo: {coverage(@chart.peak)}</span>
-      </div>
-      <div
-        :if={@report.series != []}
-        class="mt-5 overflow-x-auto rounded-xl border border-white/5 bg-slate-950/40"
-      >
-        <svg
-          id="operations-chart"
-          viewBox={"0 0 #{@chart.width} 350"}
-          style={"min-width: #{max(760, @chart.width)}px"}
-          class="h-auto w-full"
-          role="img"
-          aria-labelledby="operations-chart-title operations-chart-desc"
-        >
-          <title id="operations-chart-title">Cruces de banqueta por sucursal e intervalo</title>
-          <desc id="operations-chart-desc">
-            Eje vertical: {@chart.unit}. Eje horizontal: {@chart.axis}. Una línea de color por sucursal y una línea discontinua para el total. Los valores y la cobertura están disponibles por intervalo y en la tabla.
-          </desc>
-          <text id="operations-chart-y-label" x="80" y="24" fill="#cbd5e1" font-size="12">
-            {@chart.unit}
-          </text>
-          <g :for={tick <- @chart.y_ticks}>
-            <line
-              x1="80"
-              x2={@chart.width - 40}
-              y1={tick.y}
-              y2={tick.y}
-              stroke="#334155"
-              stroke-opacity="0.5"
-              stroke-dasharray="3 5"
-            />
-            <text x="65" y={tick.y + 4} text-anchor="end" fill="#94a3b8" font-size="11">
-              {tick.value}
-            </text>
-          </g>
-          <line x1="80" x2="80" y1="50" y2="280" stroke="#475569" />
-          <line x1="80" x2={@chart.width - 40} y1="280" y2="280" stroke="#475569" />
-          <g :for={tick <- @chart.ticks}>
-            <line x1={tick.x} x2={tick.x} y1="280" y2="286" stroke="#475569" />
-            <text x={tick.x} y="305" text-anchor="middle" fill="#94a3b8" font-size="11">
-              {tick.label}
-            </text>
-          </g>
-          <text
-            id="operations-chart-x-label"
-            x={@chart.width / 2}
-            y="335"
-            text-anchor="middle"
-            fill="#cbd5e1"
-            font-size="12"
-          >
-            {@chart.axis}
-          </text>
-          <polyline
-            points={@chart.total_points}
-            fill="none"
-            stroke="#cbd5e1"
-            stroke-opacity="0.65"
-            stroke-dasharray="6 5"
-            stroke-width="2"
-            vector-effect="non-scaling-stroke"
-          />
-          <g :for={branch <- @chart.branches} id={"operations-chart-branch-#{branch.id}"}>
-            <title>{branch.label}: {branch.total} cruces en el periodo</title>
-            <polyline
-              points={branch.points}
-              fill="none"
-              stroke={branch.color}
-              stroke-dasharray={branch.dash}
-              stroke-width="2.5"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              vector-effect="non-scaling-stroke"
-            />
-            <circle
-              :for={point <- branch.markers}
-              cx={point.x}
-              cy={point.y}
-              r="3"
-              fill={branch.color}
-            />
-          </g>
-          <g
-            :for={row <- @chart.intervals}
-            id={"operations-chart-interval-#{row.index}"}
-            class="group"
-            tabindex="0"
-            aria-label={row.detail}
-          >
-            <title>{row.detail}</title>
-            <rect
-              x={max(80, row.left)}
-              y="45"
-              width={min(row.width, @chart.width - 40 - max(80, row.left))}
-              height="240"
-              fill="transparent"
-              class="transition hover:fill-white/5"
-            />
-            <line
-              x1={row.x}
-              x2={row.x}
-              y1="45"
-              y2="280"
-              stroke="#e2e8f0"
-              stroke-opacity="0.4"
-              class="opacity-0 group-hover:opacity-100 group-focus:opacity-100"
-            />
-            <circle
-              cx={row.x}
-              cy={row.y}
-              r={if(length(@chart.intervals) <= 31, do: 3, else: 0)}
-              fill="#cbd5e1"
-            />
-          </g>
-          <circle
-            :if={length(@report.series) == 1}
-            id="operations-single-point"
-            cx={@chart.width / 2}
-            cy={@chart.peak.y}
-            r="5"
-            fill="#2dd4bf"
-          />
-        </svg>
-      </div>
-      <p id="operations-chart-help" class="mt-3 text-xs leading-relaxed text-slate-500">
-        Pasa el cursor sobre un intervalo para ver sus conteos por sucursal y cobertura. En móvil, desliza la gráfica o abre la tabla. Solo se muestran intervalos de 08:00 a 21:00 CST; los horarios nocturnos se omiten. Cobertura desconocida no confirma cero actividad.
-      </p>
-      <details class="mt-4">
-        <summary class="cursor-pointer text-sm text-teal-200">
-          Ver tabla de intervalos y cobertura
-        </summary>
-        <div class="mt-4 max-h-96 overflow-auto">
-          <table id="operations-series-table" class="w-full text-left text-sm tabular-nums">
-            <caption class="sr-only">Cruces y cobertura por intervalo CST</caption>
-            <thead class="text-slate-400">
-              <tr>
-                <th class="p-3">Intervalo CST</th>
-                <th
-                  :for={branch <- @chart.branches}
-                  class="p-3 text-right"
-                  style={"color: #{branch.color}"}
-                >
-                  {branch.label}
-                </th>
-                <th class="p-3 text-right">Cruces totales</th><th class="p-3">Cobertura total</th><th>
-                  Historial del día
-                </th>
-              </tr>
-            </thead>
-            <tbody id="operations-series" phx-update="stream">
-              <tr :for={{id, row} <- @streams.series} id={id} class="border-t border-white/5">
-                <th scope="row" class="p-3 font-normal">{row.key}</th>
-                <td :for={branch <- @chart.branches} class="p-3 text-right">
-                  {Map.get(row.branch_counts, branch.id, 0)}
-                </td>
-                <td class="p-3 text-right font-semibold">{row.crossings}</td><td class="p-3">
-                  {coverage(row)}
-                </td><td>
-                  <.link
-                    navigate={
-                      history_path(
-                        @report,
-                        :crossings,
-                        @report.filters["camera_id"],
-                        row.key
-                      )
-                    }
-                    class="text-teal-200 underline"
-                  >Ver registros</.link>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-    </section>
-    <section class="mt-7 rounded-2xl border border-white/10 p-5 sm:p-6">
-      <h2 class="text-lg font-semibold">Comparativo de sucursales</h2>
-      <div class="mt-4 overflow-x-auto">
-        <table class="w-full text-left text-sm tabular-nums">
-          <caption class="sr-only">Volumen registrado y calidad por sucursal</caption>
-          <thead class="text-slate-400">
-            <tr>
-              <th class="p-3">Sucursal</th><th class="p-3">Cruces</th><th class="p-3">
-                Diferencia / variación
-              </th><th class="p-3">Horas fuente válidas / esperadas</th><th class="p-3">
-                Comparación
-              </th>
-            </tr>
-          </thead>
-          <tbody id="operations-branches" phx-update="stream">
-            <tr :for={{id, row} <- @streams.branches} id={id} class="border-t border-white/5">
-              <th scope="row" class="p-3 text-left font-medium">{row.label}</th><td class="p-3">
-                {row.crossings}
-              </td><td class="p-3">{row.difference} / {percent(row.variation)}</td><td class="p-3">
-                {Float.round(row.covered_seconds / 3600, 2)} / {Float.round(
-                  row.expected_seconds / 3600,
-                  2
-                )} · {coverage(row)}
-              </td><td class="p-3">{row.comparison}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p :if={@report.branches == []} id="operations-empty" class="py-6 text-sm text-slate-400">
-        Sin fuentes de banqueta o intervalos de medición en esta selección.
-      </p>
-      <details class="mt-5">
-        <summary class="cursor-pointer text-sm text-teal-200">Auditar por cámara</summary>
-        <div
-          id="operations-cameras"
-          phx-update="stream"
-          class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
-        >
-          <div :for={{id, row} <- @streams.cameras} id={id} class="rounded-xl bg-slate-900 p-4">
-            <p id={"operations-camera-label-#{row.id}"} class="font-medium">
-              <.channel_label color={row.color}>{row.label}</.channel_label>
-            </p><p class="mt-2 text-sm text-slate-400">
-              {row.crossings} cruces · {coverage(row)}
-            </p><.link
-              navigate={history_path(@report, :crossings, row.id)}
-              class="mt-2 inline-block text-sm text-teal-200 underline"
-            >Ver registros de cámara</.link>
-          </div>
-        </div>
-      </details>
-    </section>
-    <section class="mt-7 rounded-2xl border border-white/10 p-5 sm:p-6">
-      <h2 class="text-lg font-semibold">Actividad en áreas</h2>
-      <p class="mt-2 text-sm text-slate-400">
-        Evidencia visual por zona y revisión.
-      </p>
-      <p :if={@report.areas == []} id="operations-areas-empty" class="mt-5 text-sm text-slate-400">
-        Sin evidencia visual en la selección. Cobertura de áreas desconocida si no hay evidencia persistida.
-      </p>
-      <div
-        id="operations-areas"
-        phx-update="stream"
-        class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-      >
-        <article
-          :for={{id, area} <- @streams.areas}
-          id={id}
-          class="rounded-xl border border-white/10 bg-slate-900/60 p-4"
-        >
-          <h3 class="font-medium">{area["zone_name"]} · revisión {area["zone_revision"]}</h3><p class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-            <.channel_label color={area["camera_color"]}>{area["camera_label"]}</.channel_label>
-            <span class="text-slate-500">{area["camera_id"]}</span>
-          </p>
-          <p class="mt-3 text-xs text-slate-400">
-            Cobertura de áreas: {if (area["covered_seconds"] || 0) > 0 and
-                                      (area["expected_seconds"] || 0) > 0,
-                                    do:
-                                      percent(
-                                        100 * area["covered_seconds"] / area["expected_seconds"]
-                                      ),
-                                    else: "Desconocida"}
-          </p>
-          <.link
-            :if={area["image_id"]}
-            navigate={"/area-captures/" <> area["image_id"]}
-            class="mt-4 block"
-          ><img
-            src={"/area-captures/" <> area["image_id"] <> "/snapshot"}
-            alt={"Evidencia de " <> area["zone_name"]}
-            loading="lazy"
-            class="aspect-video w-full rounded-lg object-cover"
-          /></.link>
-          <.link
-            navigate={history_path(@report, :areas, area["camera_id"], nil, area["zone_id"])}
-            class="mt-4 inline-block text-sm text-teal-200 underline"
-          >Ver historial del área</.link>
-        </article>
-      </div>
-    </section>
-    <section class="mt-7 grid gap-5 lg:grid-cols-2">
-      <div class="rounded-2xl border border-white/10 p-5">
+    <div id="operations-rhythm-charts" class="mt-7 grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <SentinelWeb.ReportComponents.rhythm
+        id="operations"
+        report={@report}
+        chart={@chart}
+        rows={@streams.series}
+      />
+      <SentinelWeb.ReportComponents.rhythm
+        id="operations-area-rhythm"
+        title="Ritmo de las áreas"
+        description="Fotos iniciales y adicionales conservadas por zona y hora operativa. No representan ocupación; la falta de imágenes no confirma que el área estuviera inactiva."
+        measure="fotos"
+        category="áreas"
+        kind={:areas}
+        show_coverage={false}
+        empty_message="No hay fotos de áreas conservadas por zona en el horario operativo del periodo."
+        report={@report}
+        chart={@area_chart}
+        rows={@streams.area_rhythm_series}
+      />
+    </div>
+    <div id="operations-calendar-charts" class="mt-7 grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <SentinelWeb.ReportComponents.monthly_activity
+        id="operations-monthly-activity"
+        report={@report}
+        months={@streams.monthly_activity}
+        peak={@monthly_activity_peak}
+      />
+      <section id="operations-weekly-chart" class="min-w-0 rounded-2xl border border-white/10 p-5">
         <h2 class="font-semibold">Patrón semanal por hora</h2>
         <p
           :if={@report.heatmap == []}
@@ -601,7 +322,177 @@
             </div>
           </details>
         </div>
-      </div>
+      </section>
+    </div>
+
+    <div id="operations-density-charts" class="mt-7 grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <SentinelWeb.ReportComponents.density
+        id="operations-image-density"
+        title={
+          if @report.from == @report.until,
+            do: "Actividad del #{Sentinel.LocalTime.display_date(@report.from)}",
+            else: "Actividad del #{Sentinel.LocalTime.display_range(@report.from, @report.until)}"
+        }
+        bins={@report.image_density}
+        report={@report}
+        kind={:crossings}
+      />
+      <SentinelWeb.ReportComponents.density
+        id="operations-area-density"
+        title="Actividad de capturas"
+        bins={@report.area_density}
+        report={@report}
+        kind={:areas}
+      />
+    </div>
+    <div id="operations-hourly-charts" class="mt-7 grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <SentinelWeb.ActivityComponents.chart
+        id="operations-crossing-hourly"
+        title="Cruces por hora"
+        bins={@report.hourly_analysis}
+        first="entries"
+        second="exits"
+        first_label="Cruces"
+        second_label=""
+        unit="Eventos de cruce por crossed_at"
+        operational
+        detail_path={history_path(@report, :crossings, @report.filters["camera_id"])}
+      />
+      <SentinelWeb.ActivityComponents.chart
+        id="operations-area-hourly"
+        title="Fotos de áreas por hora"
+        bins={@report.hourly_analysis}
+        first="initial"
+        second="additional"
+        first_label="Iniciales"
+        second_label="Adicionales"
+        unit="Fotos iniciales + adicionales"
+        operational
+        detail_path={
+          history_path(
+            @report,
+            :areas,
+            @report.filters["camera_id"],
+            nil,
+            @report.filters["zone_id"]
+          )
+        }
+      />
+    </div>
+
+    <details id="operations-evidence-panel" class="mt-7">
+      <summary class="cursor-pointer text-sm text-teal-200">
+        Comparación, cobertura y evidencia por cámara
+      </summary>
+      <section class="mt-7 rounded-2xl border border-white/10 p-5 sm:p-6">
+        <h2 class="text-lg font-semibold">Comparativo de sucursales</h2>
+        <div class="mt-4 overflow-x-auto">
+          <table class="w-full text-left text-sm tabular-nums">
+            <caption class="sr-only">Volumen registrado y calidad por sucursal</caption>
+            <thead class="text-slate-400">
+              <tr>
+                <th class="p-3">Sucursal</th><th class="p-3">Cruces</th><th class="p-3">
+                  Diferencia / variación
+                </th><th class="p-3">Horas fuente válidas / esperadas</th><th class="p-3">
+                  Comparación
+                </th>
+              </tr>
+            </thead>
+            <tbody id="operations-branches" phx-update="stream">
+              <tr :for={{id, row} <- @streams.branches} id={id} class="border-t border-white/5">
+                <th scope="row" class="p-3 text-left font-medium">{row.label}</th><td class="p-3">
+                  {row.crossings}
+                </td><td class="p-3">{row.difference} / {percent(row.variation)}</td><td class="p-3">
+                  {Float.round(row.covered_seconds / 3600, 2)} / {Float.round(
+                    row.expected_seconds / 3600,
+                    2
+                  )} · {coverage(row)}
+                </td><td class="p-3">{row.comparison}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p :if={@report.branches == []} id="operations-empty" class="py-6 text-sm text-slate-400">
+          Sin fuentes de banqueta o intervalos de medición en esta selección.
+        </p>
+        <details class="mt-5">
+          <summary class="cursor-pointer text-sm text-teal-200">Auditar por cámara</summary>
+          <div
+            id="operations-cameras"
+            phx-update="stream"
+            class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
+          >
+            <div :for={{id, row} <- @streams.cameras} id={id} class="rounded-xl bg-slate-900 p-4">
+              <p id={"operations-camera-label-#{row.id}"} class="font-medium">
+                <.channel_label color={row.color}>{row.label}</.channel_label>
+              </p><p class="mt-2 text-sm text-slate-400">
+                {row.crossings} cruces · {coverage(row)}
+              </p><.link
+                navigate={history_path(@report, :crossings, row.id)}
+                class="mt-2 inline-block text-sm text-teal-200 underline"
+              >Ver registros de cámara</.link>
+            </div>
+          </div>
+        </details>
+      </section>
+      <section class="mt-7 rounded-2xl border border-white/10 p-5 sm:p-6">
+        <h2 class="text-lg font-semibold">Actividad en áreas</h2>
+        <p class="mt-2 text-sm text-slate-400">
+          Evidencia visual por zona y revisión.
+        </p>
+        <p
+          :if={@report.areas == []}
+          id="operations-areas-empty"
+          class="mt-5 text-sm text-slate-400"
+        >
+          Sin evidencia visual en la selección. Cobertura de áreas desconocida si no hay evidencia persistida.
+        </p>
+        <div
+          id="operations-areas"
+          phx-update="stream"
+          class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+        >
+          <article
+            :for={{id, area} <- @streams.areas}
+            id={id}
+            class="rounded-xl border border-white/10 bg-slate-900/60 p-4"
+          >
+            <h3 class="font-medium">{area["zone_name"]} · revisión {area["zone_revision"]}</h3><p class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+              <.channel_label color={area["camera_color"]}>{area["camera_label"]}</.channel_label>
+              <span class="text-slate-500">{area["camera_id"]}</span>
+            </p>
+            <p class="mt-3 text-xs text-slate-400">
+              Cobertura de áreas: {if (area["covered_seconds"] || 0) > 0 and
+                                        (area["expected_seconds"] || 0) > 0,
+                                      do:
+                                        percent(
+                                          100 * area["covered_seconds"] / area["expected_seconds"]
+                                        ),
+                                      else: "Desconocida"}
+            </p>
+            <.link
+              :if={area["image_id"]}
+              navigate={"/area-captures/" <> area["image_id"]}
+              class="mt-4 block"
+            ><img
+              src={"/area-captures/" <> area["image_id"] <> "/snapshot"}
+              alt={"Evidencia de " <> area["zone_name"]}
+              loading="lazy"
+              class="aspect-video w-full rounded-lg object-cover"
+            /></.link>
+            <.link
+              navigate={history_path(@report, :areas, area["camera_id"], nil, area["zone_id"])}
+              class="mt-4 inline-block text-sm text-teal-200 underline"
+            >Ver historial del área</.link>
+          </article>
+        </div>
+      </section>
+    </details>
+    <details id="operations-ranking-panel" class="mt-7">
+      <summary class="cursor-pointer text-sm text-teal-200">
+        Ranking de sucursales comparables
+      </summary>
+
       <div class="rounded-2xl border border-white/10 p-5">
         <h2 class="font-semibold">Ranking de sucursales comparables</h2><p class="mt-2 text-xs text-slate-400">
           Requiere cobertura ≥ {percent(@report.coverage_threshold * 100)} en ambos periodos y fuentes equivalentes.
@@ -623,7 +514,7 @@
           </li>
         </ol>
       </div>
-    </section>
+    </details>
     <aside id="operations-findings" class="my-7 rounded-2xl border border-white/10 p-5">
       <h2 class="font-semibold">Hallazgos descriptivos</h2><p
         :for={finding <- @report.findings}
@@ -640,8 +531,11 @@
       class="space-y-2 pb-6 text-xs leading-relaxed text-slate-400"
     >
       <p :for={warning <- @report.warnings}>{warning}</p><p>
-        Primer cruce conservado: {@report.first_available || "sin datos"}. Revisiones efectivas desde: {@report.first_certified ||
-          "sin configuración"}.
+        Primer cruce conservado: {if @report.first_available,
+          do: SentinelWeb.ActivityComponents.format_time(@report.first_available),
+          else: "sin datos"}. Revisiones efectivas desde: {if @report.first_certified,
+          do: SentinelWeb.ActivityComponents.format_time(@report.first_certified),
+          else: "sin configuración"}.
       </p><p>
         El historial conserva el periodo, horario, sucursal y corte del reporte; las fotos eliminadas por retención ya no están disponibles.
       </p>

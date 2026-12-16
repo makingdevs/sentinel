@@ -18,6 +18,7 @@ defmodule Sentinel.OperationalReports.CSV do
         Enum.flat_map(report.branches, &metrics("branch", &1.label, &1)) ++
         Enum.flat_map(report.cameras, &metrics("camera", &1.id, &1)) ++
         Enum.flat_map(report.series, &metrics("series", &1.key, &1)) ++
+        analysis_rows(report) ++
         Enum.map(
           report.warnings,
           &["metadata", "all", "warning", &1, "texto", report.summary.quality]
@@ -60,6 +61,56 @@ defmodule Sentinel.OperationalReports.CSV do
       end)
 
     [line(@columns) | encoded] |> IO.iodata_to_binary()
+  end
+
+  defp analysis_rows(report) do
+    hourly =
+      for bin <- report.hourly_analysis, metric <- ~w(crossings initial additional) do
+        [
+          "hourly_analysis",
+          "#{bin["hour"]}:00",
+          metric,
+          if(bin["in_scope"], do: bin[metric], else: "Fuera de alcance"),
+          if(metric == "crossings", do: "eventos de cruce", else: "fotos de áreas"),
+          "desconocida"
+        ]
+      end
+
+    densities =
+      for {kind, bins} <- [
+            {"crossing_images", report.image_density},
+            {"area_photos", report.area_density}
+          ],
+          bin <- bins do
+        [
+          kind,
+          bin["from_at"] <> "/" <> bin["until_at"],
+          "images",
+          bin["count"],
+          "imágenes conservadas",
+          "desconocida"
+        ]
+      end
+
+    area_rhythm =
+      for zone <- report.area_rhythm.zones,
+          bin <- zone.series,
+          {metric, field} <- [
+            {:photos, "photos"},
+            {:initial, "initial"},
+            {:additional, "additional"}
+          ] do
+        [
+          "area_rhythm",
+          "#{zone.label} · #{bin.key}",
+          field,
+          Map.fetch!(bin, metric),
+          "fotos de áreas",
+          "desconocida"
+        ]
+      end
+
+    hourly ++ area_rhythm ++ densities
   end
 
   defp metrics(section, source, data) do

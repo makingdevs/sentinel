@@ -115,6 +115,7 @@ defmodule Sentinel.OperationalReports do
       branches: rows,
       cameras: cameras,
       series: series(current, filters.granularity),
+      daily_activity: series(current, "day"),
       branch_series:
         Enum.map(rows, fn row ->
           %{
@@ -126,7 +127,24 @@ defmodule Sentinel.OperationalReports do
               |> series(filters.granularity)
           }
         end),
+      area_rhythm: area_rhythm(data["area_rhythm"], sources, filters.granularity),
       areas: areas,
+      image_density: density(data["densities"], "crossings", windows.until),
+      area_density: density(data["densities"], "areas", windows.until),
+      hourly_analysis:
+        Enum.map(data["hourly_analysis"], fn bin ->
+          Map.put(
+            bin,
+            "observed",
+            bin["in_scope"] and
+              Enum.any?(Date.range(filters.from, filters.until), fn day ->
+                DateTime.compare(
+                  DateTime.add(Sentinel.LocalTime.midnight_utc(day), bin["hour"] * 3600),
+                  windows.until
+                ) == :lt
+              end)
+          )
+        end),
       peak: peak,
       ranking: ranking,
       heatmap: heatmap(current),
@@ -144,6 +162,104 @@ defmodule Sentinel.OperationalReports do
         "Cruces sin preservar fuera de la retención de #{VisitorCounting.config(:retention_days, 7)} días no se reconstruyen. Cifras recalculables.",
         "Áreas: evidencia visual por zona y revisión; no se infiere permanencia individual ni aforo real."
       ]
+    }
+  end
+
+  defp density(bins, kind, cutoff) do
+    bins
+    |> Enum.filter(&(&1["kind"] == kind))
+    |> Enum.map(fn bin ->
+      {:ok, from} = NaiveDateTime.from_iso8601(bin["from_at"])
+      {:ok, until} = NaiveDateTime.from_iso8601(bin["until_at"])
+      from = DateTime.from_naive!(from, "Etc/UTC")
+      until = DateTime.from_naive!(until, "Etc/UTC")
+
+      in_scope? =
+        Enum.any?(
+          Date.range(Sentinel.LocalTime.date(from), Sentinel.LocalTime.date(until)),
+          fn day ->
+            opening = DateTime.add(Sentinel.LocalTime.midnight_utc(day), 8 * 3600)
+            closing = DateTime.add(opening, 13 * 3600)
+            DateTime.compare(opening, until) == :lt and DateTime.compare(closing, from) == :gt
+          end
+        )
+
+      Map.merge(bin, %{
+        "in_scope" => in_scope?,
+        "partial" => DateTime.compare(until, cutoff) == :eq
+      })
+    end)
+  end
+
+  defp area_rhythm(rows, sources, granularity) do
+    camera_labels = Map.new(sources, &{&1["id"], &1["label"]})
+
+    rows =
+      Enum.map(rows, fn row ->
+        key =
+          if granularity == "hour",
+            do:
+              row["local_day"] <>
+                " " <> String.pad_leading(to_string(row["local_hour"]), 2, "0") <> ":00",
+            else: row["local_day"]
+
+        Map.put(row, "key", key)
+      end)
+
+    keys = rows |> Enum.map(& &1["key"]) |> Enum.uniq() |> Enum.sort()
+
+    zones =
+      rows
+      |> Enum.group_by(fn row ->
+        {row["camera_id"], row["branch_id"], row["zone_id"], row["zone_revision"],
+         row["zone_name"]}
+      end)
+      |> Enum.sort_by(fn {{camera_id, _, zone_id, revision, name}, _} ->
+        {name, camera_id, zone_id, revision}
+      end)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{{camera_id, branch_id, zone_id, revision, name}, entries}, index} ->
+        values = Map.new(entries, &{&1["key"], &1})
+
+        %{
+          id: "#{camera_id}:#{zone_id}:#{revision}",
+          chart_id: index,
+          camera_id: camera_id,
+          branch_id: branch_id,
+          zone_id: zone_id,
+          zone_revision: revision,
+          label: "#{name} · #{Map.get(camera_labels, camera_id, camera_id)}",
+          series: Enum.map(keys, &area_bin(&1, Map.get(values, &1)))
+        }
+      end)
+
+    totals_by_key =
+      rows
+      |> Enum.group_by(& &1["key"])
+      |> Map.new(fn {key, entries} ->
+        total =
+          Enum.reduce(entries, area_bin(key, nil), fn row, total ->
+            Enum.reduce([:photos, :initial, :additional], total, fn field, acc ->
+              Map.update!(acc, field, &(&1 + row[Atom.to_string(field)]))
+            end)
+          end)
+
+        {key, total}
+      end)
+
+    totals = Enum.map(keys, &Map.fetch!(totals_by_key, &1))
+
+    %{series: totals, zones: zones}
+  end
+
+  defp area_bin(key, nil), do: %{key: key, photos: 0, initial: 0, additional: 0}
+
+  defp area_bin(key, row) do
+    %{
+      key: key,
+      photos: row["photos"],
+      initial: row["initial"],
+      additional: row["additional"]
     }
   end
 
@@ -236,7 +352,8 @@ defmodule Sentinel.OperationalReports do
   defp findings(summary, peak) do
     [
       if(peak,
-        do: "Mayor flujo de banqueta: #{peak.key}, #{peak.crossings} cruces registrados.",
+        do:
+          "Mayor flujo de banqueta: #{Sentinel.LocalTime.display_date(String.slice(peak.key, 0, 10))} #{String.slice(peak.key, 11, 5)}, #{peak.crossings} cruces registrados.",
         else: "Sin cruces registrados en el horario seleccionado."
       ),
       if(summary.eligible,

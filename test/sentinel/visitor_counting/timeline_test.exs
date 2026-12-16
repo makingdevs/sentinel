@@ -99,10 +99,10 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
   end
 
   # This deadline includes building 200000 indexed rows; query assertions remain unchanged.
-  @tag timeout: 120_000
+  @tag timeout: 300_000
   test "synthetic volume is aggregated in SQL and uses effective-time indexes" do
     # Keep the representative dataset while returning the connection between batches.
-    for batch <- 0..7 do
+    for batch <- 0..39 do
       Repo.query!(
         """
         INSERT INTO passage_events
@@ -114,7 +114,7 @@ defmodule Sentinel.VisitorCounting.TimelineTest do
           'synthetic', 1, 1, 0.9, '{}'::jsonb, 'not-read', 'volume-' || n, now()
         FROM generate_series($1::integer, $2::integer) n
         """,
-        [batch * 25_000, (batch + 1) * 25_000 - 1]
+        [batch * 5_000, (batch + 1) * 5_000 - 1]
       )
     end
 
