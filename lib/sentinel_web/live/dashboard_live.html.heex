@@ -9,7 +9,7 @@
     <div>
       <p class="mb-2 text-xs font-semibold uppercase tracking-widest text-teal-300">
         Actividad global
-      </p><h1 class="text-3xl font-semibold tracking-tight">Un día, todas tus cámaras</h1><p class="mt-3 text-sm text-slate-400">
+      </p><h1 class="text-3xl font-semibold tracking-tight">Tu día, de un vistazo</h1><p class="mt-3 text-sm text-slate-400">
         Cruces y capturas persistidos · calendario CST UTC−06:00
       </p>
     </div>
@@ -32,10 +32,35 @@
     for={@form}
     id="dashboard-filters"
     phx-submit="filter"
-    class="mb-6 grid items-end gap-4 rounded-2xl border border-white/10 bg-slate-900/60 p-5 sm:grid-cols-4"
+    class="mb-6 grid items-end gap-4 rounded-2xl border border-white/10 bg-slate-900/60 p-5 sm:grid-cols-2 xl:grid-cols-4"
   >
     <.input field={@form[:day]} type="date" label="Día CST" />
-    <.input field={@form[:camera_id]} type="text" label="ID de cámara (vacío: todas)" />
+    <.input
+      field={@form[:branch_id]}
+      type="select"
+      label="Sucursal"
+      options={[
+        {"Todas las sucursales", ""} | Enum.map(@options["branches"], &{&1["name"], &1["id"]})
+      ]}
+    />
+    <details class="text-sm text-slate-300">
+      <summary class="cursor-pointer py-2 text-teal-200">Filtrar por cámara</summary>
+      <.input
+        field={@form[:camera_id]}
+        type="text"
+        label="ID de cámara (opcional)"
+        list="dashboard-camera-options"
+      />
+      <datalist id="dashboard-camera-options"><option
+        :for={camera <- @options["cameras"]}
+        :if={
+          @form[:branch_id].value in [nil, ""] or camera["branch_id"] == @form[:branch_id].value
+        }
+        value={camera["id"]}
+      >
+        {camera["label"]}
+      </option></datalist>
+    </details>
     <button
       id="dashboard-apply"
       class="rounded-xl bg-teal-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-teal-200"
@@ -46,6 +71,35 @@
       class="rounded-xl border border-white/15 px-5 py-3 text-center text-sm transition hover:bg-white/5"
     >Volver a hoy</.link>
   </.form>
+  <nav
+    :if={@filters}
+    id="dashboard-day-navigation"
+    aria-label="Cambiar día"
+    class="mb-5 flex flex-wrap items-center justify-between gap-3"
+  >
+    <button
+      id="dashboard-day-previous"
+      phx-click="day"
+      phx-value-offset="-1"
+      class="rounded-lg border border-white/10 px-4 py-2 text-sm text-teal-200 transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-teal-200"
+    >← Día anterior</button>
+    <h2 class="text-sm font-medium text-slate-200">{LocalTime.display_date(@filters.day)}</h2>
+    <button
+      id="dashboard-day-next"
+      phx-click="day"
+      phx-value-offset="1"
+      disabled={@filters.day == LocalTime.today()}
+      class="rounded-lg border border-white/10 px-4 py-2 text-sm text-teal-200 transition hover:bg-white/5 disabled:opacity-30 focus-visible:outline-2 focus-visible:outline-teal-200"
+    >Día siguiente →</button>
+  </nav>
+  <p
+    :if={@activity_stale}
+    id="dashboard-stale"
+    role="status"
+    class="mb-4 rounded-xl border border-amber-300/20 p-4 text-sm text-amber-200"
+  >
+    Los datos visibles corresponden al día, cámara y cortes indicados. La nueva selección está pendiente.
+  </p>
   <p
     :if={@activity_loading}
     id="dashboard-loading"
@@ -66,14 +120,18 @@
   </div>
   <%= if @summary do %>
     <div id="dashboard-cutoff" data-as-of={@summary["as_of"]} class="mb-5 text-sm text-slate-300">
-      Día {@summary["day"]} · corte {format_time(@summary["as_of"])} CST · cámara {if @summary[
-                                                                                        "camera_id"
-                                                                                      ] == "",
-                                                                                      do: "todas",
-                                                                                      else:
-                                                                                        @summary[
-                                                                                          "camera_id"
-                                                                                        ]}
+      Día {LocalTime.display_date(@summary["day"])} · sucursal {if @summary["branch_id"] == "",
+        do: "todas",
+        else: @summary["branch_id"]} · corte {format_time(@summary["as_of"])} CST · cámara {if @summary[
+                                                                                                 "camera_id"
+                                                                                               ] ==
+                                                                                                 "",
+                                                                                               do:
+                                                                                                 "todas",
+                                                                                               else:
+                                                                                                 @summary[
+                                                                                                   "camera_id"
+                                                                                                 ]}
     </div>
     <.metrics totals={@summary["totals"]} />
     <p id="dashboard-peak" class="my-5 text-sm text-slate-300">
@@ -81,10 +139,61 @@
         do: "Sin hora pico: no hay cruces registrados.",
         else: "Hora pico de cruces: #{@summary["peak_hour"]}:00 CST"} · No representa personas únicas ni aforo.
     </p>
-    <div class="grid gap-5 lg:grid-cols-2">
+    <section id="dashboard-rhythm" class="mb-6">
+      <p
+        :if={@rhythm_loading}
+        id="dashboard-rhythm-loading"
+        role="status"
+        class="mt-4 text-sm text-teal-200"
+      >
+        Actualizando ritmo…
+      </p>
+      <p
+        :if={@rhythm_error}
+        id="dashboard-rhythm-error"
+        role="alert"
+        class="mt-4 text-sm text-amber-200"
+      >
+        No se pudo actualizar el ritmo.
+        <button id="dashboard-rhythm-retry" phx-click="retry-rhythm" class="underline">Reintentar</button>
+      </p>
+      <%= if @rhythm do %>
+        <p id="dashboard-rhythm-cutoff" class="mt-4 text-xs text-slate-400">
+          {LocalTime.display_date(@rhythm.from)} · Ritmo 08:00–21:00 CST · corte {format_time(
+            @rhythm.as_of
+          )} CST · filtro de sucursal {@rhythm.filters["branch_id"]} · cámara {@rhythm.filters[
+            "camera_id"
+          ]}
+        </p>
+        <div id="dashboard-rhythm-charts" class="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <SentinelWeb.ReportComponents.rhythm
+            id="dashboard"
+            report={@rhythm}
+            chart={@rhythm_chart}
+            rows={@streams.rhythm_series}
+          />
+          <SentinelWeb.ReportComponents.rhythm
+            id="dashboard-area-rhythm"
+            title="Ritmo de las áreas"
+            description="Fotos iniciales y adicionales conservadas por zona y hora operativa. No representan ocupación; un día sin fotos no confirma que el área estuviera inactiva."
+            measure="fotos"
+            category="áreas"
+            kind={:areas}
+            show_coverage={false}
+            empty_message="No hay fotos de áreas conservadas por zona en el horario operativo de este día."
+            report={@rhythm}
+            chart={@area_rhythm_chart}
+            rows={@streams.area_rhythm_series}
+          />
+        </div>
+      <% end %>
+    </section>
+    <div id="dashboard-hourly-charts" class="grid grid-cols-1 gap-5 lg:grid-cols-2">
       <.chart
         id="dashboard-crossing-chart"
         title="Cruces por hora"
+        unit="Eventos de cruce por crossed_at"
+        detail_path={history_path(@summary, :crossings)}
         bins={@summary["bins"]}
         first="entries"
         second="exits"
@@ -93,7 +202,9 @@
       />
       <.chart
         id="dashboard-area-chart"
-        title="Fotos de áreas por hora"
+        title="Capturas por hora"
+        unit="Fotos de áreas: iniciales + adicionales"
+        detail_path={history_path(@summary, :areas)}
         bins={@summary["bins"]}
         first="initial"
         second="additional"
@@ -101,6 +212,22 @@
         second_label="Adicionales"
       />
     </div>
+    <nav
+      id="dashboard-details"
+      aria-label="Abrir detalle de actividad"
+      class="mt-5 grid gap-4 sm:grid-cols-2"
+    >
+      <.link
+        id="dashboard-view-crossings"
+        navigate={history_path(@summary, :crossings)}
+        class="rounded-xl border border-teal-300/20 bg-teal-300/5 p-5 text-sm text-teal-200 transition hover:bg-teal-300/10 focus-visible:outline-2 focus-visible:outline-teal-200"
+      >Ver cruces del día <.icon name="hero-arrow-up-right" class="ml-2 size-4" /></.link>
+      <.link
+        id="dashboard-view-captures"
+        navigate={history_path(@summary, :areas)}
+        class="rounded-xl border border-teal-300/20 bg-teal-300/5 p-5 text-sm text-teal-200 transition hover:bg-teal-300/10 focus-visible:outline-2 focus-visible:outline-teal-200"
+      >Ver capturas del día <.icon name="hero-arrow-up-right" class="ml-2 size-4" /></.link>
+    </nav>
   <% else %>
     <div
       :if={!@activity_error}
@@ -138,24 +265,15 @@
     </p>
     <%= if @operation do %>
       <p id="operation-cutoff" class="mt-3 text-sm">
-        {@operation.enabled} cámaras con procesamientos habilitados · {LocalTime.format(
+        {@operation.enabled} cámaras con procesamientos habilitados · {LocalTime.display(
           @operation_at
         )} CST
       </p>
       <div class="mt-4 grid grid-cols-2 gap-3 md:grid-cols-6">
         <div
-          :for={
-            {state, label} <- [
-              {:active, "Activo"},
-              {:saturated, "Saturado"},
-              {:error, "Error"},
-              {:capacity, "Sin capacidad"},
-              {:loading, "Cargando"},
-              {:pending, "Pendiente"}
-            ]
-          }
+          :for={{state, label, accent} <- SentinelWeb.ProcessingStates.all()}
           id={"operation-state-#{state}"}
-          class="rounded-lg border border-white/10 p-3"
+          class={["rounded-lg border-l-2 bg-white/[0.02] p-3", accent]}
         >
           <p class="text-xs text-slate-300">{label}</p><p class="mt-2 text-xl font-semibold">
             {@operation.states[state].cameras}
@@ -165,95 +283,6 @@
         </div>
       </div>
     <% end %>
-  </section>
-  <section class="my-7">
-    <h2 class="mb-4 text-lg font-semibold">
-      Actividad por cámara
-      <span :if={@summary} class="text-sm font-normal text-slate-400">· {@summary["camera_total"]} cámaras</span>
-    </h2>
-    <div class="overflow-x-auto rounded-xl border border-white/10">
-      <table id="dashboard-camera-table" class="w-full text-left text-sm tabular-nums">
-        <caption class="sr-only">Actividad de cámaras en el día seleccionado</caption>
-        <thead class="bg-slate-900 text-xs text-slate-300">
-          <tr>
-            <th scope="col" class="p-4">Sucursal / cámara</th><th scope="col" class="p-4">
-              Entradas
-            </th><th scope="col" class="p-4">Salidas</th><th scope="col" class="p-4">
-              Episodios
-            </th><th scope="col" class="p-4">Fotos de áreas</th><th scope="col" class="p-4">
-              Última actividad CST
-            </th>
-          </tr>
-        </thead>
-        <tbody id="dashboard-camera-rows" phx-update="stream">
-          <tr id="dashboard-camera-empty" class="hidden only:table-row">
-            <td colspan="6" class="p-5 text-slate-400">Sin filas para la última carga.</td>
-          </tr>
-          <tr
-            :for={{id, c} <- @streams.cameras}
-            id={id}
-            class="border-t border-white/5 transition hover:bg-white/5"
-          >
-            <th scope="row" class="p-4 font-medium">
-              <span class="text-slate-400">{c["branch"]}</span> {c["label"]}<span class="block text-xs text-slate-500">{c[
-                "id"
-              ]}</span>
-            </th><td class="p-4">{c["entries"]}</td><td class="p-4">{c["exits"]}</td><td class="p-4">
-              {c["episodes"]}
-            </td><td class="p-4">{c["captures"]}</td><td class="whitespace-nowrap p-4">
-              {format_time(c["last_at"])}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <nav
-      :if={@summary}
-      id="dashboard-pagination"
-      class="mt-4 flex justify-end gap-4 text-sm text-teal-200"
-      aria-label="Páginas de cámaras"
-    >
-      <.link
-        :if={@summary["camera_page"] > 1}
-        id="dashboard-previous"
-        patch={page_path(@params, @summary["camera_page"] - 1)}
-      >Anterior</.link>
-      <span>Página {@summary["camera_page"]}</span>
-      <.link
-        :if={
-          @summary["camera_page"] * 20 < @summary["camera_total"] and
-            @summary["camera_page"] < 10_000
-        }
-        id="dashboard-next"
-        patch={page_path(@params, @summary["camera_page"] + 1)}
-      >Siguiente</.link>
-    </nav>
-  </section>
-  <section class="my-8">
-    <h2 class="mb-4 text-lg font-semibold">Fotos recientes de cruces</h2><div
-      id="dashboard-crossing-photos"
-      phx-update="stream"
-      class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-    >
-      <p id="crossing-empty" class="hidden text-sm text-slate-400 only:block">
-        Sin muestras en la última carga.
-      </p><article :for={{id, s} <- @streams.crossings} id={id}>
-        <.sample sample={s} kind={:crossing} />
-      </article>
-    </div>
-  </section>
-  <section class="my-8">
-    <h2 class="mb-4 text-lg font-semibold">Fotos recientes de áreas</h2><div
-      id="dashboard-area-photos"
-      phx-update="stream"
-      class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-    >
-      <p id="photos-empty" class="hidden text-sm text-slate-400 only:block">
-        Sin muestras en la última carga.
-      </p><article :for={{id, s} <- @streams.photos} id={id}>
-        <.sample sample={s} kind={:area} />
-      </article>
-    </div>
   </section>
   <aside
     :if={@summary}

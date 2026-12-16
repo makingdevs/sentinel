@@ -6,6 +6,7 @@ defmodule Sentinel.Activity.Filters do
   @primary_key false
   embedded_schema do
     field :day, :date
+    field :branch_id, :string, default: ""
     field :camera_id, :string, default: ""
     field :camera_page, :integer, default: 1
   end
@@ -19,9 +20,12 @@ defmodule Sentinel.Activity.Filters do
 
   def changeset(attrs, now \\ DateTime.utc_now()) do
     %__MODULE__{day: LocalTime.date(now)}
-    |> cast(attrs, [:day, :camera_id, :camera_page], empty_values: [])
+    |> cast(attrs, [:day, :branch_id, :camera_id, :camera_page], empty_values: [])
     |> validate_required([:day, :camera_page])
     |> validate_camera_type()
+    |> validate_branch_type()
+    |> validate_length(:branch_id, max: 20)
+    |> validate_format(:branch_id, ~r/\A[0-9]*\z/)
     |> validate_number(:camera_page, greater_than: 0, less_than_or_equal_to: 10_000)
     |> validate_length(:camera_id, max: 128)
     |> validate_format(:camera_id, ~r/\A[a-zA-Z0-9_.-]*\z/)
@@ -30,6 +34,12 @@ defmodule Sentinel.Activity.Filters do
         do: [day: "elige una fecha válida hasta hoy"],
         else: []
     end)
+  end
+
+  defp validate_branch_type(cs) do
+    if is_binary(get_field(cs, :branch_id)),
+      do: cs,
+      else: add_error(cs, :branch_id, "selección inválida")
   end
 
   defp validate_camera_type(changeset) do

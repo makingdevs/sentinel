@@ -78,7 +78,7 @@ defmodule SentinelWeb.DashboardRefreshTest do
     render_async(view, 5_000)
     :telemetry.detach(handler)
     assert has_element?(view, "#dashboard-cutoff", "second")
-    assert has_element?(view, "#metric-episodes p", "1")
+    assert has_element?(view, "#metric-captures p", "1")
     refute has_element?(view, "#dashboard-error")
   end
 
@@ -96,7 +96,7 @@ defmodule SentinelWeb.DashboardRefreshTest do
     assert_receive {:DOWN, ^ref, :process, ^task, :killed}
     render_async(view, 5_000)
     assert has_element?(view, "#dashboard-error")
-    assert has_element?(view, "#metric-episodes p", "1")
+    assert has_element?(view, "#metric-captures p", "1")
     assert has_element?(view, "#operation-cutoff")
     refute has_element?(view, "#operation-error")
     :telemetry.detach(handler)
@@ -117,7 +117,7 @@ defmodule SentinelWeb.DashboardRefreshTest do
     assert_receive {:DOWN, ^ref, :process, ^task, :killed}
     render_async(view, 5_000)
     assert has_element?(view, "#operation-error")
-    assert has_element?(view, "#metric-episodes p", "1")
+    assert has_element?(view, "#metric-captures p", "1")
     refute has_element?(view, "#dashboard-error")
     :telemetry.detach(handler)
     view |> element("#operation-retry") |> render_click()
@@ -131,6 +131,38 @@ defmodule SentinelWeb.DashboardRefreshTest do
     render_async(view, 5_000)
     send(view.pid, :activity_poll)
     render_async(view, 5_000)
-    assert has_element?(view, "#dashboard-cutoff", day)
+    assert has_element?(view, "#dashboard-cutoff", Sentinel.LocalTime.display_date(day))
+  end
+
+  test "branch change during operation load discards its old result and refreshes all three charts",
+       %{conn: conn} do
+    first = Sentinel.OperationalReportFixtures.operational_source(%{branch: "Primera"})
+    Sentinel.OperationalReportFixtures.operational_source(%{branch: "Primera"})
+    second = Sentinel.OperationalReportFixtures.operational_source(%{branch: "Segunda"})
+    {:ok, view, _} = live(conn, "/dashboard?branch_id=#{first.branch_id}")
+    render_async(view, 5_000)
+    assert has_element?(view, "#operation-cutoff", "2 cámaras")
+    handler = intercept(fn sql -> String.contains?(sql, ~s(FROM "cameras")) end)
+    send(view.pid, {:refresh, :operation})
+    assert_receive {:query_blocked, task}, 5_000
+
+    view
+    |> form("#dashboard-filters", filters: %{branch_id: to_string(second.branch_id)})
+    |> render_submit()
+
+    send(task, :release_query)
+    render_async(view, 5_000)
+    render_async(view, 5_000)
+    :telemetry.detach(handler)
+    assert has_element?(view, "#operation-cutoff", "1 cámaras")
+    assert has_element?(view, "#dashboard-view-crossings[href*='branch_id=#{second.branch_id}']")
+    assert has_element?(view, "#dashboard-timeline")
+    assert has_element?(view, "#dashboard-crossing-chart")
+    assert has_element?(view, "#dashboard-area-chart")
+
+    for {state, _label, accent} <- SentinelWeb.ProcessingStates.all(),
+        class <- String.split(accent) do
+      assert has_element?(view, "#operation-state-#{state}[class*='#{class}']")
+    end
   end
 end

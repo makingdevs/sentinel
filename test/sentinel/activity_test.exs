@@ -196,4 +196,83 @@ defmodule Sentinel.ActivityTest do
     assert data["peak_hour"] == 1
     assert Enum.find(data["crossing_samples"], &(&1["event_id"] == e.id))["late"] == false
   end
+
+  test "branch attribution follows effective revision for additional photos and crossings" do
+    source = Sentinel.OperationalReportFixtures.operational_source(%{branch: "Original"})
+
+    Repo.update_all(from(s in Sentinel.OperationalReports.Source, where: s.id == ^source.id),
+      set: [from: @start, zone_revision: 1]
+    )
+
+    event(10, %{camera_id: source.camera_id})
+    old = episode_fixture(%{camera_id: source.camera_id, started_at: DateTime.add(@start, 10)})
+    camera = Repo.get!(Sentinel.Monitoring.Camera, source.camera_id)
+    Repo.update!(Ecto.Changeset.change(camera, branch: "Nueva"))
+
+    {:ok, newer} =
+      Sentinel.OperationalReports.Catalog.synchronize(camera.id, DateTime.add(@start, 3600))
+
+    Repo.update_all(from(s in Sentinel.OperationalReports.Source, where: s.id == ^newer.id),
+      set: [zone_revision: 1]
+    )
+
+    image_fixture(old, %{captured_at: DateTime.add(@start, 3601)})
+    event(3601, %{camera_id: source.camera_id})
+    assert {:ok, first} = summary(branch_id: to_string(source.branch_id), camera_id: camera.id)
+    assert first["totals"]["crossings"] == 1
+    assert first["totals"]["captures"] == 1
+    assert {:ok, second} = summary(branch_id: to_string(newer.branch_id), camera_id: camera.id)
+    assert second["totals"]["captures"] == 1
+    assert second["totals"]["crossings"] == 1
+
+    assert {:error, :invalid_filters} =
+             summary(branch_id: to_string(source.branch_id), camera_id: "unrelated")
+
+    assert {:ok, compact} = summary(projection: :dashboard)
+    assert compact["cameras"] == []
+    assert compact["area_samples"] == []
+    assert compact["crossing_samples"] == []
+    assert compact["totals"]["captures"] == 2
+  end
+
+  test "activity detail preserves midnight, cutoff and event versus image clocks" do
+    late =
+      event(1, %{
+        snapshot_received_at: DateTime.add(@start, 3601),
+        snapshot_quality: "primary",
+        snapshot_width: 10,
+        snapshot_height: 10
+      })
+
+    event(7200)
+
+    attrs = %{
+      "from" => "2026-11-19",
+      "until" => "2026-11-19",
+      "scope" => "activity",
+      "as_of" => "2026-11-19T08:00:00Z",
+      "hour" => "0"
+    }
+
+    cs = Sentinel.VisitorCounting.Filters.changeset(attrs)
+    assert cs.valid?
+    filters = Ecto.Changeset.apply_changes(cs)
+    assert [found] = VisitorCounting.list_events(Sentinel.VisitorCounting.Filters.query(filters))
+    assert found.id == late.id
+
+    image_filters =
+      attrs
+      |> Map.merge(%{"scope" => "images", "hour" => "1"})
+      |> Sentinel.VisitorCounting.Filters.changeset()
+      |> Ecto.Changeset.apply_changes()
+
+    assert [found] =
+             VisitorCounting.list_events(Sentinel.VisitorCounting.Filters.query(image_filters))
+
+    assert found.id == late.id
+    params = Sentinel.VisitorCounting.Filters.params(filters)
+    assert params["scope"] == "activity"
+    assert params["as_of"] == "2026-11-19T08:00:00.000000Z"
+    refute Sentinel.VisitorCounting.Filters.changeset(Map.delete(attrs, "as_of")).valid?
+  end
 end

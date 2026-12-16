@@ -4,38 +4,21 @@ Desde Inicio → **Actividad global**, abre `/dashboard` en localhost. La ruta e
 protegida por VisitorAccess tanto en HTTP como en la conexión LiveView. El tablero
 técnico permanece en `/dev/dashboard`; no cambia la página de Inicio.
 
-Elige día CST y, opcionalmente, ID de cámara. Un ID histórico funciona aunque su
-cámara esté archivada o ya no tenga metadatos. La tabla muestra 20 cámaras por
-página, ordenadas por sucursal, etiqueta e ID. **Volver a hoy** elimina el día
-explícito: esa selección avanza al día siguiente al pasar medianoche. Un día
-explícito en la URL permanece fijo. Las gráficas muestran 24 intervalos, con una
-tabla accesible y horas futuras diferenciadas; el intervalo actual es parcial.
+Elige día CST y sucursal; el ID de cámara es un filtro secundario que admite fuentes históricas sin catálogo. Anterior/siguiente no permite avanzar al futuro. **Volver a hoy** elimina el día explícito y avanza al pasar medianoche; un día explícito permanece fijo. Las fechas visibles usan español completo, por ejemplo «lunes 14 diciembre 2026»; los parámetros conservan ISO.
 
-Las seis cifras son entradas, salidas, cruces, episodios iniciados, fotos de áreas
-y cámaras con actividad. Entradas + salidas = cruces. Las fotos de áreas incluyen
-la inicial del episodio y las adicionales; las adicionales no crean episodios.
-Las observaciones por clase de las miniaturas no se suman como personas únicas,
-aforo ni permanencia. No se mezclan estas unidades en un total general.
+El tablero muestra dos cifras esenciales: cruces registrados y fotos de áreas. Las fotos incluyen iniciales y adicionales, incluso de episodios anteriores; no son personas únicas ni aforo. Las cuatro gráficas son Ritmo de la banqueta y Ritmo de las áreas (08:00–21:00, fuente OperationalReports), más Cruces por hora y Capturas por hora (24 h, fuente Activity). El ritmo de áreas separa las fotos conservadas por zona; la falta de imágenes no confirma inactividad. Los cortes de ambas fuentes se muestran por separado; no deben sumarse sus métricas. Cada gráfica temporal tiene tabla accesible y acceso al historial con hora, filtros y corte.
 
-**Estado actual** usa Monitoring.admin_cameras una vez por carga y
-ProcessingSummary para contar cámaras habilitadas no archivadas. Sus estados
-pueden superponerse entre procesadores. Es operación de ahora, incluso cuando se
-consulta un día histórico; no es una medida operativa de aquel día.
+**Ver cruces del día** y **Ver capturas del día** conservan día, sucursal, cámara y corte con `scope=activity`: no activan el horario operativo. El detalle muestra registros/imágenes conservados; las fotos eliminadas no se recrean ni reducen los conteos archivados del reporte. La tabla paginada y las galerías se consultan en los historiales, no en Dashboard.
 
-La actividad se refresca agrupando eventos a 1 segundo, con respaldo cada 30
-segundos. Operación tiene su propio grupo y respaldo de 15 segundos. Cada bloque
-mantiene una sola tarea activa y una marca pendiente; los resultados de filtros
-anteriores se descartan. Los errores conservan datos y corte de la última carga
-correcta y ofrecen reintento. La consulta no inicia inferencias ni conexiones RTSP,
-no cambia ajustes ni políticas de captura y no escribe filas ni lee JPEG de disco.
-Las imágenes se piden por los endpoints privados existentes, con fallback visual
-cuando faltan archivos.
+**Estado actual** muestra la operación de ahora, aun al consultar un día histórico. Se filtran las cámaras a la sucursal actual antes de ProcessingSummary; sus seis estados y colores se comparten con Catálogo y pueden superponerse entre procesadores.
+
+PubSub agrupa actualizaciones a 1 segundo con respaldo de actividad/ritmo cada 30 segundos y operación cada 15. Cada cargador mantiene una tarea activa y una solicitud pendiente; descarta respuestas de revisiones anteriores. El resultado anterior conserva fecha, cámara y corte visibles, con aviso de selección pendiente; cada fuente ofrece error y reintento independientes. No se inician inferencias ni conexiones RTSP ni se cambian ajustes de captura.
 
 ## Contrato de datos, versión 1
 
 ```elixir
 {:ok, dto} = Sentinel.Activity.daily_summary(~D[2026-12-09],
-  camera_id: "", camera_page: 1,
+  branch_id: "", camera_id: "", camera_page: 1,
   as_of: ~U[2026-12-10 18:00:00Z])
 ```
 
@@ -115,3 +98,5 @@ representativas del despliegue antes de concluir sobre capacidad.
 
 Las pruebas de LiveView usan IDs, eventos y barreras de tareas para verificar
 filtros, acceso, límites, coalescing y fallos independientes sin cámaras/modelos.
+
+La opción `branch_id` es opcional y usa la revisión efectiva de la fuente en el reloj de cada registro/foto; los datos anteriores se atribuyen a la sucursal inicial sin certificación histórica. La cámara debe pertenecer a la sucursal en el día seleccionado. Sin sucursal se preserva la actividad global v1, incluyendo cámaras sin catálogo. `projection: :dashboard` omite filas y muestras de presentación manteniendo totales/bins; la proyección predeterminada conserva 20/6/6 y el versionado existente. `options` ofrece sucursales y fuentes históricas para los filtros.

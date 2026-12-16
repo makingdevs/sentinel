@@ -1,10 +1,10 @@
 defmodule SentinelWeb.DashboardLive do
   use SentinelWeb, :live_view
-  alias Sentinel.{Activity, LocalTime, Monitoring}
+  alias Sentinel.{Activity, LocalTime, Monitoring, OperationalReports}
   alias Sentinel.Activity.Filters
   alias Sentinel.Monitoring.ProcessingSummary
   import SentinelWeb.ActivityComponents
-  @keys ~w(day camera_id camera_page)
+  @keys ~w(day branch_id camera_id)
   @topics ~w(visitor_events area_captures visitor_status visitor_rules area_capture_status area_capture_settings camera_catalog)
 
   @impl true
@@ -24,6 +24,14 @@ defmodule SentinelWeb.DashboardLive do
        form: to_form(Filters.changeset(%{}), as: :filters),
        filters: nil,
        summary: nil,
+       options: %{"branches" => [], "cameras" => []},
+       rhythm: nil,
+       rhythm_chart: nil,
+       area_rhythm_chart: nil,
+       rhythm_loading: false,
+       rhythm_pending: false,
+       rhythm_error: false,
+       activity_stale: false,
        operation: nil,
        operation_at: nil,
        activity_error: false,
@@ -36,9 +44,8 @@ defmodule SentinelWeb.DashboardLive do
        activity_timer: nil,
        operation_timer: nil
      )
-     |> stream(:cameras, [])
-     |> stream(:crossings, [])
-     |> stream(:photos, [])}
+     |> stream(:rhythm_series, [])
+     |> stream(:area_rhythm_series, [])}
   end
 
   @impl true
@@ -46,12 +53,23 @@ defmodule SentinelWeb.DashboardLive do
     params = Map.take(params, @keys)
     cs = Filters.changeset(params)
     revision = socket.assigns.revision + 1
-    socket = assign(socket, form: to_form(cs, as: :filters), params: params, revision: revision)
+
+    socket =
+      assign(socket,
+        form: to_form(cs, as: :filters),
+        params: params,
+        revision: revision,
+        activity_stale: not is_nil(socket.assigns.summary),
+        operation: nil
+      )
 
     socket =
       case Ecto.Changeset.apply_action(cs, :validate) do
-        {:ok, filters} -> socket |> assign(filters: filters) |> request(:activity)
-        {:error, _} -> assign(socket, filters: nil, activity_error: true)
+        {:ok, filters} ->
+          socket |> assign(filters: filters) |> request(:activity) |> request(:rhythm)
+
+        {:error, _} ->
+          assign(socket, filters: nil, activity_error: true)
       end
 
     {:noreply,
@@ -63,11 +81,25 @@ defmodule SentinelWeb.DashboardLive do
 
   @impl true
   def handle_event("filter", %{"filters" => params}, socket) do
+    params =
+      if Map.get(params, "branch_id", "") != Map.get(socket.assigns.params, "branch_id", "") and
+           not Enum.any?(
+             socket.assigns.options["cameras"],
+             &(&1["id"] == params["camera_id"] and &1["branch_id"] == params["branch_id"])
+           ),
+         do: Map.put(params, "camera_id", ""),
+         else: params
+
     cs = Filters.changeset(params)
 
     case Ecto.Changeset.apply_action(cs, :validate) do
       {:ok, filters} ->
-        params = %{"day" => Date.to_iso8601(filters.day), "camera_id" => filters.camera_id}
+        params = %{
+          "day" => Date.to_iso8601(filters.day),
+          "camera_id" => filters.camera_id,
+          "branch_id" => filters.branch_id
+        }
+
         {:noreply, push_patch(socket, to: dashboard_path(params))}
 
       {:error, cs} ->
@@ -76,6 +108,21 @@ defmodule SentinelWeb.DashboardLive do
   end
 
   def handle_event("retry", _, socket), do: {:noreply, request(socket, :activity)}
+  def handle_event("retry-rhythm", _, socket), do: {:noreply, request(socket, :rhythm)}
+
+  def handle_event("day", %{"offset" => offset}, socket) when offset in ~w(-1 1) do
+    day = Date.add(socket.assigns.filters.day, String.to_integer(offset))
+
+    if Date.compare(day, LocalTime.today()) == :gt do
+      {:noreply, socket}
+    else
+      {:noreply,
+       push_patch(socket,
+         to: dashboard_path(Map.put(socket.assigns.params, "day", Date.to_iso8601(day)))
+       )}
+    end
+  end
+
   def handle_event("retry-operation", _, socket), do: {:noreply, request(socket, :operation)}
 
   @impl true
@@ -87,7 +134,7 @@ defmodule SentinelWeb.DashboardLive do
 
   def handle_info({event, _}, socket)
       when event in [:rule_changed, :area_settings_changed, :camera_sources_changed],
-      do: {:noreply, schedule(socket, :operation)}
+      do: {:noreply, socket |> schedule(:operation) |> schedule(:activity)}
 
   def handle_info({:camera_changed, _}, socket),
     do: {:noreply, socket |> schedule(:operation) |> schedule(:activity)}
@@ -109,7 +156,7 @@ defmodule SentinelWeb.DashboardLive do
         socket
       end
 
-    {:noreply, request(socket, :activity)}
+    {:noreply, socket |> request(:activity) |> request(:rhythm)}
   end
 
   def handle_info(:operation_poll, socket) do
@@ -118,8 +165,13 @@ defmodule SentinelWeb.DashboardLive do
   end
 
   def handle_info({:refresh, kind}, socket) do
-    {:noreply, socket |> assign(timer_key(kind), nil) |> request(kind)}
+    if timer = socket.assigns[timer_key(kind)], do: Process.cancel_timer(timer)
+
+    {:noreply, socket |> assign(timer_key(kind), nil) |> request(kind) |> refresh_rhythm(kind)}
   end
+
+  defp refresh_rhythm(socket, :activity), do: request(socket, :rhythm)
+  defp refresh_rhythm(socket, _), do: socket
 
   defp schedule(socket, kind) do
     if is_nil(socket.assigns[timer_key(kind)]) do
@@ -144,8 +196,38 @@ defmodule SentinelWeb.DashboardLive do
         socket
         |> assign(activity_loading: true, activity_pending: false)
         |> start_async({:activity, revision}, fn ->
-          Activity.daily_summary(f.day, camera_id: f.camera_id, camera_page: f.camera_page)
+          Activity.daily_summary(f.day,
+            camera_id: f.camera_id,
+            branch_id: f.branch_id,
+            projection: :dashboard
+          )
         end)
+    end
+  end
+
+  defp request(socket, :rhythm) do
+    cond do
+      not connected?(socket) or is_nil(socket.assigns.filters) ->
+        socket
+
+      socket.assigns.rhythm_loading ->
+        assign(socket, rhythm_pending: true)
+
+      true ->
+        f = socket.assigns.filters
+        revision = socket.assigns.revision
+
+        attrs = %{
+          "from" => Date.to_iso8601(f.day),
+          "until" => Date.to_iso8601(f.day),
+          "branch_id" => f.branch_id,
+          "camera_id" => f.camera_id,
+          "granularity" => "hour"
+        }
+
+        socket
+        |> assign(rhythm_loading: true, rhythm_pending: false)
+        |> start_async({:rhythm, revision}, fn -> OperationalReports.report(attrs) end)
     end
   end
 
@@ -158,10 +240,21 @@ defmodule SentinelWeb.DashboardLive do
         assign(socket, operation_pending: true)
 
       true ->
+        branch_id = if socket.assigns.filters, do: socket.assigns.filters.branch_id, else: ""
+        revision = socket.assigns.revision
+
         socket
         |> assign(operation_loading: true, operation_pending: false)
-        |> start_async(:operation, fn ->
-          {Monitoring.admin_cameras() |> ProcessingSummary.from_entries(), DateTime.utc_now()}
+        |> start_async({:operation, revision}, fn ->
+          branch =
+            Sentinel.OperationalReports.Catalog.options().branches
+            |> Enum.find_value(fn {name, id} -> if to_string(id) == branch_id, do: name end)
+
+          entries =
+            Monitoring.admin_cameras()
+            |> Enum.filter(&(branch_id == "" or &1.camera.branch == branch))
+
+          {ProcessingSummary.from_entries(entries), DateTime.utc_now()}
         end)
     end
   end
@@ -177,16 +270,9 @@ defmodule SentinelWeb.DashboardLive do
             socket
             |> assign(
               summary: Map.drop(data, ["cameras", "crossing_samples", "area_samples"]),
-              activity_error: false
-            )
-            |> stream(:cameras, Enum.map(data["cameras"], &Map.put(&1, :id, &1["id"])),
-              reset: true
-            )
-            |> stream(:crossings, Enum.map(data["crossing_samples"], &Map.put(&1, :id, &1["id"])),
-              reset: true
-            )
-            |> stream(:photos, Enum.map(data["area_samples"], &Map.put(&1, :id, &1["id"])),
-              reset: true
+              activity_error: false,
+              activity_stale: false,
+              options: data["options"]
             )
 
           _ ->
@@ -199,16 +285,57 @@ defmodule SentinelWeb.DashboardLive do
     {:noreply, if(socket.assigns.activity_pending, do: request(socket, :activity), else: socket)}
   end
 
-  def handle_async(:operation, result, socket) do
+  def handle_async({:rhythm, revision}, result, socket) do
+    socket = assign(socket, rhythm_loading: false)
+
+    socket =
+      if revision == socket.assigns.revision do
+        case result do
+          {:ok, {:ok, data}} ->
+            area_rhythm_chart = SentinelWeb.OperationsChart.build_areas(data)
+
+            socket
+            |> assign(
+              rhythm: data,
+              rhythm_chart: SentinelWeb.OperationsChart.build(data),
+              area_rhythm_chart: area_rhythm_chart,
+              rhythm_error: false
+            )
+            |> stream(
+              :rhythm_series,
+              Enum.map(data.series, &Map.put(&1, :id, "rhythm-" <> &1.key)),
+              reset: true
+            )
+            |> stream(
+              :area_rhythm_series,
+              SentinelWeb.OperationsChart.area_rows(data),
+              reset: true
+            )
+
+          _ ->
+            assign(socket, rhythm_error: true)
+        end
+      else
+        assign(socket, rhythm_pending: not is_nil(socket.assigns.filters))
+      end
+
+    {:noreply, if(socket.assigns.rhythm_pending, do: request(socket, :rhythm), else: socket)}
+  end
+
+  def handle_async({:operation, revision}, result, socket) do
     socket = assign(socket, operation_loading: false)
 
     socket =
-      case result do
-        {:ok, {data, at}} ->
-          assign(socket, operation: data, operation_at: at, operation_error: false)
+      if revision != socket.assigns.revision do
+        assign(socket, operation_pending: true)
+      else
+        case result do
+          {:ok, {data, at}} ->
+            assign(socket, operation: data, operation_at: at, operation_error: false)
 
-        _ ->
-          assign(socket, operation_error: true)
+          _ ->
+            assign(socket, operation_error: true)
+        end
       end
 
     {:noreply,
@@ -218,24 +345,18 @@ defmodule SentinelWeb.DashboardLive do
   defp timer_key(:activity), do: :activity_timer
   defp timer_key(:operation), do: :operation_timer
   defp dashboard_path(params), do: "/dashboard?" <> URI.encode_query(params)
-  defp page_path(params, page), do: dashboard_path(Map.put(params, "camera_page", page))
 
-  defp history_path(summary, :crossings),
-    do:
-      "/visitors?" <>
-        URI.encode_query(%{
-          mode: "range",
-          from: summary["day"],
-          until: summary["day"],
-          camera_id: if(summary["camera_known"], do: summary["camera_id"], else: "")
-        })
+  defp history_path(summary, kind) do
+    params = %{
+      from: summary["day"],
+      until: summary["day"],
+      camera_id: summary["camera_id"],
+      scope: "activity",
+      branch_id: summary["branch_id"],
+      as_of: summary["as_of"]
+    }
 
-  defp history_path(summary, :areas),
-    do:
-      "/area-captures?" <>
-        URI.encode_query(%{
-          from: summary["day"],
-          until: summary["day"],
-          camera_id: summary["camera_id"]
-        })
+    params = if kind == :crossings, do: Map.put(params, :mode, "range"), else: params
+    if(kind == :crossings, do: "/visitors?", else: "/area-captures?") <> URI.encode_query(params)
+  end
 end

@@ -20,7 +20,7 @@ defmodule SentinelWeb.DashboardContractTest do
     assert {:ok, dto} =
              Sentinel.Activity.daily_summary(Sentinel.LocalTime.date(as_of), as_of: as_of)
 
-    for {key, value} <- dto["totals"] do
+    for key <- ~w(crossings captures), value = dto["totals"][key] do
       assert has_element?(view, "#metric-#{key} p", to_string(value))
     end
 

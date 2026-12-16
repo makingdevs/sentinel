@@ -33,12 +33,13 @@ defmodule Sentinel.Activity do
       attrs = %{
         "day" => day,
         "camera_id" => Keyword.get(options, :camera_id, ""),
+        "branch_id" => Keyword.get(options, :branch_id, ""),
         "camera_page" => Keyword.get(options, :camera_page, 1)
       }
 
       with {:ok, filters} <-
              attrs |> Filters.changeset(now) |> Ecto.Changeset.apply_action(:validate) do
-        load(filters, now)
+        load(filters, now, Keyword.get(options, :projection) == :dashboard)
       else
         {:error, _} -> {:error, :invalid_filters}
       end
@@ -47,7 +48,7 @@ defmodule Sentinel.Activity do
     end
   end
 
-  defp load(filters, now) do
+  defp load(filters, now, compact?) do
     from = LocalTime.midnight_utc(filters.day)
     day_end = LocalTime.midnight_utc(Date.add(filters.day, 1))
     until = if DateTime.compare(now, day_end) == :lt, do: now, else: day_end
@@ -59,9 +60,14 @@ defmodule Sentinel.Activity do
       (filters.camera_page - 1) * 20
     ]
 
-    case Repo.query(Query.sql(), params) do
+    branch? = filters.branch_id != ""
+    params = if branch?, do: params ++ [filters.branch_id], else: params
+
+    case Repo.query(Query.sql(branch?, compact?), params) do
       {:ok, %{rows: [[data]]}} ->
-        {:ok, Map.merge(data, metadata(filters, from, until, now))}
+        if data["selection_valid"],
+          do: {:ok, Map.merge(data, metadata(filters, from, until, now))},
+          else: {:error, :invalid_filters}
 
       {:error, _} ->
         {:error, :query_failed}
@@ -81,6 +87,7 @@ defmodule Sentinel.Activity do
       "until" => DateTime.to_iso8601(until),
       "as_of" => DateTime.to_iso8601(now),
       "camera_id" => filters.camera_id,
+      "branch_id" => filters.branch_id,
       "camera_page" => filters.camera_page,
       "page_size" => 20,
       "retention_days" => days,
