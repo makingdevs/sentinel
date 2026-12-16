@@ -1,4 +1,10 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} wide>
+<Layouts.app
+  active_page="operations"
+  visitor_access?={@visitor_access?}
+  flash={@flash}
+  current_scope={@current_scope}
+  wide
+>
   <header class="mb-8 flex flex-wrap items-start justify-between gap-5">
     <div>
       <p class="text-xs font-semibold uppercase tracking-[0.22em] text-teal-300">
@@ -11,14 +17,6 @@
         Flujo de banqueta y actividad en áreas · 08:00–21:00 · CST UTC−06:00
       </p>
     </div>
-    <nav aria-label="Reportes" class="flex gap-5 text-sm text-teal-200">
-      <.link
-        id="operations-dashboard"
-        navigate={~p"/dashboard"}
-        class="transition hover:text-white"
-      >Actividad diaria</.link>
-      <.link id="operations-home" navigate={~p"/"} class="transition hover:text-white">Inicio</.link>
-    </nav>
   </header>
   <.form
     for={@form}

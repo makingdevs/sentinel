@@ -1,11 +1,15 @@
-<Layouts.app flash={@flash} current_scope={@current_scope}>
-  <main class="mx-auto max-w-5xl px-5 py-10">
+<Layouts.app
+  active_page="catalog"
+  visitor_access?={@visitor_access?}
+  flash={@flash}
+  current_scope={@current_scope}
+>
+  <div class="min-w-0">
     <header class="mb-8 flex flex-wrap items-center justify-between gap-3">
       <div>
         <p class="text-sm text-teal-300">Sentinel · Configuración local</p>
         <h1 class="mt-2 text-3xl font-semibold">Catálogo de canales</h1>
       </div>
-      <.link navigate={~p"/cameras"} class="text-sm text-teal-200">Volver a cámaras</.link>
     </header>
 
     <section
@@ -203,5 +207,5 @@
         </div>
       </article>
     </section>
-  </main>
+  </div>
 </Layouts.app>

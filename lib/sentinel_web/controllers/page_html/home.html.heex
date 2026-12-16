@@ -1,55 +1,20 @@
-<Layouts.app flash={@flash}>
+<Layouts.app flash={@flash} active_page="home" visitor_access?={@visitor_access?}>
   <.section_header id="home-heading" section="Inicio" title="Sentinel" />
   <p class="mb-8 max-w-2xl text-base leading-7 text-slate-400">
-    Tu espacio para observar sucursales, consultar cruces de personas y administrar canales de monitoreo.
+    Tu espacio para observar sucursales, consultar actividad y administrar canales de monitoreo.
   </p>
   <nav id="home-navigation" class="grid gap-5 sm:grid-cols-2" aria-label="Secciones de Sentinel">
     <.link
-      :if={@visitor_access?}
-      id="home-dashboard"
-      navigate={~p"/dashboard"}
-      class="rounded-2xl border border-teal-300/20 bg-slate-900 p-6 transition hover:border-teal-300/60 hover:bg-slate-800"
+      :for={item <- SentinelWeb.Navigation.destinations(@visitor_access?)}
+      :if={item.key != "home"}
+      :key={item.key}
+      id={"home-#{if item.key == "visitors", do: "history", else: item.key}"}
+      href={item.path}
+      class="group min-w-0 rounded-2xl border border-white/10 bg-slate-900 p-6 transition hover:border-teal-300/40 hover:bg-slate-800"
     >
-      <.icon name="hero-chart-bar" class="mb-5 size-7 text-teal-300" />
-      <h2 class="text-lg font-semibold">Actividad global</h2>
-      <p class="mt-2 text-sm leading-6 text-slate-400">
-        Consulta las cifras del día y las capturas de todas tus cámaras.
-      </p>
-    </.link>
-    <.link
-      id="home-cameras"
-      navigate={~p"/cameras"}
-      class="group rounded-2xl border border-white/10 bg-slate-900 p-6 transition hover:border-teal-300/40 hover:bg-slate-800"
-    >
-      <.icon name="hero-video-camera" class="mb-5 size-7 text-teal-300" />
-      <h2 class="text-lg font-semibold">Cámaras</h2>
-      <p class="mt-2 text-sm leading-6 text-slate-400">
-        Observa tus sucursales y elige los canales que quieres ver.
-      </p>
-    </.link>
-    <.link
-      :if={@visitor_access?}
-      id="home-history"
-      navigate={~p"/visitors"}
-      class="rounded-2xl border border-white/10 bg-slate-900 p-6 transition hover:border-teal-300/40 hover:bg-slate-800"
-    >
-      <.icon name="hero-clock" class="mb-5 size-7 text-teal-300" />
-      <h2 class="text-lg font-semibold">Historial de cruces</h2>
-      <p class="mt-2 text-sm leading-6 text-slate-400">
-        Consulta la actividad y las capturas de cada canal.
-      </p>
-    </.link>
-    <.link
-      :if={@visitor_access?}
-      id="home-catalog"
-      navigate={~p"/cameras/catalog"}
-      class="rounded-2xl border border-white/10 bg-slate-900 p-6 transition hover:border-teal-300/40 hover:bg-slate-800"
-    >
-      <.icon name="hero-adjustments-horizontal" class="mb-5 size-7 text-teal-300" />
-      <h2 class="text-lg font-semibold">Administrar canales</h2>
-      <p class="mt-2 text-sm leading-6 text-slate-400">
-        Configura las cámaras y conserva su historial.
-      </p>
+      <.icon name={item.icon} class="mb-5 size-7 text-teal-300" />
+      <h2 class="text-lg font-semibold">{item.label}</h2>
+      <p class="mt-2 text-sm leading-6 text-slate-400">Explorar {item.label}</p>
     </.link>
   </nav>
 </Layouts.app>

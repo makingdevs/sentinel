@@ -1,4 +1,10 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} wide>
+<Layouts.app
+  active_page="dashboard"
+  visitor_access?={@visitor_access?}
+  flash={@flash}
+  current_scope={@current_scope}
+  wide
+>
   <div class="mb-8 flex flex-wrap items-start justify-between gap-5">
     <div>
       <p class="mb-2 text-xs font-semibold uppercase tracking-widest text-teal-300">
@@ -10,13 +16,8 @@
     <nav
       id="dashboard-navigation"
       class="flex flex-wrap gap-4 text-sm text-teal-200"
-      aria-label="Explorar Sentinel"
+      aria-label="Consultar historiales del corte"
     >
-      <.link id="dashboard-operations" navigate={~p"/reports/operations"}>Reporte operativo</.link>
-      <.link id="dashboard-home" navigate={~p"/"}>Inicio</.link><.link
-        id="dashboard-cameras"
-        navigate={~p"/cameras"}
-      >Cámaras</.link><.link id="dashboard-catalog" navigate={~p"/cameras/catalog"}>Catálogo</.link>
       <.link
         id="dashboard-crossings"
         navigate={if @summary, do: history_path(@summary, :crossings), else: "/visitors"}

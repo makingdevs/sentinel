@@ -15,10 +15,22 @@ defmodule SentinelWeb.PageControllerTest do
 
       for selector <- [
             "#home-history[href='/visitors']",
-            "#home-catalog[href='/cameras/catalog']"
+            "#home-catalog[href='/cameras/catalog']",
+            "#home-operations[href='/reports/operations']",
+            "#home-areas[href='/area-captures']"
           ] do
         assert LazyHTML.query(document, selector) |> Enum.count() ==
                  if(unquote(local?), do: 1, else: 0)
+      end
+
+      expected = Enum.map(SentinelWeb.Navigation.destinations(unquote(local?)), & &1.path)
+
+      for id <- ["desktop-navigation", "mobile-navigation"] do
+        assert document |> LazyHTML.query("##{id} a") |> LazyHTML.attribute("href") == expected
+
+        assert document
+               |> LazyHTML.query("##{id} [aria-current=page]")
+               |> LazyHTML.attribute("id") == ["#{id}-home"]
       end
 
       assert LazyHTML.query(document, "html[lang='es'][data-theme='dark']") |> Enum.count() == 1

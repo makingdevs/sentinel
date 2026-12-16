@@ -1,27 +1,15 @@
-<Layouts.app flash={@flash} current_scope={@current_scope} wide>
+<Layouts.app
+  active_page="cameras"
+  visitor_access?={@visitor_access?}
+  flash={@flash}
+  current_scope={@current_scope}
+  wide
+>
   <.section_header id="camera-heading" section="Monitoreo de sucursales" title="Cámaras">
     <:actions>
       <span class="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-400">
         División &amp; La Virgen
       </span>
-      <.link
-        :if={@visitor_access?}
-        id="visitor-history"
-        href={~p"/visitors"}
-        class="rounded-lg px-4 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"
-      >Historial de cruces</.link>
-      <.link
-        :if={@visitor_access?}
-        id="area-capture-history"
-        href={~p"/area-captures"}
-        class="rounded-lg px-4 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"
-      >Capturas por área</.link>
-      <.link
-        :if={@visitor_access?}
-        id="camera-catalog"
-        navigate={~p"/cameras/catalog"}
-        class="rounded-lg px-4 py-2 text-sm text-teal-300 transition hover:bg-teal-300/10"
-      >Administrar canales</.link>
     </:actions>
   </.section_header>
 

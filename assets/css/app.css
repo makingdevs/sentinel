@@ -73,3 +73,9 @@ a, button, input, select, textarea { transition: background-color 150ms, border-
 
 .camera-stage:fullscreen { width: 100vw; height: 100vh; background: black; }
 .camera-stage:fullscreen > [phx-hook="HlsPlayer"] { width: 100%; height: 100%; aspect-ratio: auto; }
+
+/* The native modal dialog contains focus and supplies an inert backdrop. */
+.navigation-drawer::backdrop { background: rgb(2 6 23 / .78); }
+.navigation-drawer[open] { animation: navigation-enter 160ms ease-out; overflow-y: auto; }
+@keyframes navigation-enter { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .navigation-drawer[open] { animation: none; } }

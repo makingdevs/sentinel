@@ -8,7 +8,7 @@ defmodule SentinelWeb.AreaCapturesLiveTest do
     {:ok, view, _} = live(conn, "/area-captures")
     render_async(view, 5_000)
     assert has_element?(view, "#area-open-#{e.id}", "Área histórica eliminada")
-    assert has_element?(view, "#area-crossings[href='/visitors']")
+    assert has_element?(view, "#desktop-navigation-visitors[href='/visitors']")
     view |> element("#area-open-#{e.id}") |> render_click()
     render_async(view, 5_000)
     assert has_element?(view, "#area-detail h2", "Área histórica eliminada")
