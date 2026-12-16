@@ -13,7 +13,10 @@ defmodule Sentinel.Monitoring.Stream do
   end
 
   def file(pid, filename) do
-    GenServer.call(pid, {:file, filename})
+    case GenServer.call(pid, {:file, filename}) do
+      {:remote, key, options} -> Sentinel.MediaStorage.read(:hls, key, options)
+      result -> result
+    end
   catch
     :exit, {reason, {GenServer, :call, _args}}
     when reason in [:noproc, :normal, :shutdown, :timeout] ->
@@ -43,8 +46,13 @@ defmodule Sentinel.Monitoring.Stream do
 
     state = %{
       camera_id: id,
+      quality: quality,
       zones: nil,
       directory: directory,
+      storage_options: Sentinel.MediaStorage.config(),
+      object_prefix: nil,
+      cleanup_id: nil,
+      generation: nil,
       engine: engine,
       detection_status: initial_detection_status(engine),
       source_url: Keyword.fetch!(options, :source_url),
@@ -76,8 +84,16 @@ defmodule Sentinel.Monitoring.Stream do
   def handle_call({:file, filename}, _from, state) do
     result =
       cond do
-        state.ready? -> File.read(Path.join(state.directory, filename))
-        true -> {:error, state.error}
+        state.ready? and is_binary(state.object_prefix) ->
+          # Resolve a generation here; perform HTTP in the requesting process so
+          # a slow viewer cannot delay watchdog messages or lease renewal.
+          {:remote, state.object_prefix <> filename, state.storage_options}
+
+        state.ready? ->
+          File.read(Path.join(state.directory, filename))
+
+        true ->
+          {:error, state.error}
       end
 
     {:reply, result, %{state | last_access: now()}}
@@ -91,6 +107,12 @@ defmodule Sentinel.Monitoring.Stream do
   end
 
   @impl true
+  def handle_info({:media_published, generation}, %{generation: generation} = state) do
+    {:noreply, %{state | last_progress: now()}}
+  end
+
+  def handle_info({:media_published, _old_generation}, state), do: {:noreply, state}
+
   def handle_info({:zones_changed, id, revision}, %{camera_id: id} = state) do
     if state.zones == nil or revision > state.zones.revision do
       zones = Sentinel.DetectionZones.snapshot(id)
@@ -130,7 +152,8 @@ defmodule Sentinel.Monitoring.Stream do
   def handle_info(:connect, state), do: connect(state)
 
   def handle_info(:check_idle, state) do
-    token = progress_token(state.directory)
+    token =
+      if state.object_prefix, do: state.progress_token, else: progress_token(state.directory)
 
     state =
       cond do
@@ -139,6 +162,9 @@ defmodule Sentinel.Monitoring.Stream do
       end
 
     cond do
+      state.cleanup_id != nil and Sentinel.MediaStorage.Cleanup.renew(state.cleanup_id) != :ok ->
+        {:stop, :normal, %{state | ready?: false, error: :stream_unavailable}}
+
       now() - state.last_access >= state.idle_ms ->
         {:stop, :normal, state}
 
@@ -167,6 +193,7 @@ defmodule Sentinel.Monitoring.Stream do
   @impl true
   def terminate(_reason, state) do
     stop_pipeline(state)
+    release_session(state)
 
     # This directory is created and owned exclusively by this worker.
     File.rm_rf(state.directory)
@@ -179,19 +206,40 @@ defmodule Sentinel.Monitoring.Stream do
     File.rm_rf!(state.directory)
     File.mkdir_p!(state.directory)
     generation = Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+    release_session(state)
 
     zones =
       if state.engine == "off", do: nil, else: Sentinel.DetectionZones.snapshot(state.camera_id)
 
-    state = %{state | zones: zones}
+    state = %{
+      state
+      | zones: zones,
+        generation: generation,
+        ready?: false,
+        object_prefix: nil,
+        cleanup_id: nil
+    }
 
+    case prepare_session(state) do
+      {:ok, state} ->
+        start_pipeline(state)
+
+      {:error, _} ->
+        Process.send_after(self(), :connect, 3_000)
+        {:noreply, %{state | error: :stream_unavailable}}
+    end
+  end
+
+  defp start_pipeline(state) do
     options = %{
-      zones: zones,
+      zones: state.zones,
       source_url: state.source_url,
       directory: state.directory,
       owner: self(),
-      generation: generation,
-      engine: state.engine
+      generation: state.generation,
+      engine: state.engine,
+      object_prefix: state.object_prefix,
+      storage_options: state.storage_options
     }
 
     case state.runner.start(options) do
@@ -214,6 +262,34 @@ defmodule Sentinel.Monitoring.Stream do
         {:noreply, %{state | error: :stream_unavailable}}
     end
   end
+
+  defp prepare_session(state) do
+    if Keyword.get(state.storage_options, :backend, :local) == :s3 do
+      # A fresh namespace for every reconnect prevents old manifests or a delayed
+      # cleanup from touching the new generation. Its durable lease survives crashes.
+      prefix =
+        Base.url_encode64(state.camera_id, padding: false) <>
+          "/" <> state.quality <> "/" <> state.engine <> "/" <> state.generation <> "/"
+
+      options =
+        Keyword.merge(state.storage_options,
+          kind: :prefix,
+          next_attempt_at: DateTime.add(DateTime.utc_now(:second), 120)
+        )
+
+      case Sentinel.MediaStorage.Cleanup.enqueue(:hls, prefix, options) do
+        {:ok, deletion} -> {:ok, %{state | object_prefix: prefix, cleanup_id: deletion.id}}
+        error -> error
+      end
+    else
+      {:ok, state}
+    end
+  rescue
+    _error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, :cleanup_unavailable}
+  end
+
+  defp release_session(%{cleanup_id: nil}), do: :ok
+  defp release_session(state), do: Sentinel.MediaStorage.Cleanup.release(state.cleanup_id)
 
   defp initial_detection_status("off"), do: :off
   defp initial_detection_status(_engine), do: :loading

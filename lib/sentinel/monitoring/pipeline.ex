@@ -44,7 +44,13 @@ defmodule Sentinel.Monitoring.Pipeline do
             mode: :live,
             target_window_duration: Membrane.Time.seconds(24),
             persist?: false,
-            storage: %Sentinel.Monitoring.FileStorage{directory: state.directory}
+            storage: %Sentinel.Monitoring.FileStorage{
+              directory: state.directory,
+              object_prefix: Map.get(state, :object_prefix),
+              storage_options: Map.get(state, :storage_options, []),
+              owner: state.owner,
+              generation: state.generation
+            }
           })
 
         {[spec: spec], state}
