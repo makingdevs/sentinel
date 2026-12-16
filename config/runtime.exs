@@ -1,5 +1,40 @@
 import Config
 
+# Tests never inherit a live backend or credentials from a developer shell.
+storage_backend =
+  if config_env() == :test,
+    do: "local",
+    else: System.get_env("SENTINEL_STORAGE_BACKEND", "local")
+
+case storage_backend do
+  "local" ->
+    config :sentinel, :media_storage, backend: :local
+
+  "s3" ->
+    region = System.fetch_env!("AWS_REGION")
+    bucket = System.fetch_env!("S3_BUCKET")
+    prefix = System.get_env("S3_PREFIX", Atom.to_string(config_env()))
+
+    unless Regex.match?(~r/\A[a-z]{2}-[a-z0-9-]+-\d\z/, region) and
+             Regex.match?(~r/\A[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z/, bucket) and
+             Regex.match?(~r/\A[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\z/, prefix) do
+      raise "Invalid S3 region, bucket or prefix"
+    end
+
+    for name <- ~w(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY) do
+      if System.get_env(name) in [nil, ""], do: raise("Missing #{name} for S3 storage")
+    end
+
+    config :sentinel, :media_storage,
+      backend: :s3,
+      region: region,
+      bucket: bucket,
+      s3_prefix: prefix
+
+  _ ->
+    raise "SENTINEL_STORAGE_BACKEND must be local or s3"
+end
+
 config :sentinel, :monitoring,
   hls_directory: System.get_env("CAMERA_HLS_DIRECTORY", Path.expand("../tmp/hls", __DIR__))
 

@@ -76,6 +76,13 @@ defmodule SentinelWeb.Telemetry do
       ),
 
       # VM Metrics
+      summary("sentinel.media_storage.request.duration",
+        unit: {:native, :millisecond},
+        tags: [:backend, :namespace, :operation, :status]
+      ),
+      counter("sentinel.media_storage.request.duration",
+        tags: [:backend, :namespace, :operation, :status]
+      ),
       summary("vm.memory.total", unit: {:byte, :kilobyte}),
       summary("vm.total_run_queue_lengths.total"),
       summary("vm.total_run_queue_lengths.cpu"),

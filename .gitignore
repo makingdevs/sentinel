@@ -41,3 +41,8 @@ npm-debug.log
 /python/tests/__pycache__/
 /.pytest_cache/
 /models/
+
+# Local environment credentials.
+/.env
+/.env.*
+!/.env.example
