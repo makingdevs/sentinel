@@ -2,6 +2,7 @@ defmodule Sentinel.AreaCaptures.Persistence do
   @moduledoc "Serializes each camera/zone transition and coordinates private files with DB commits."
   alias Sentinel.AreaCaptures
   alias Sentinel.AreaCaptures.{Arrivals, Encoder, Machine, Storage}
+  alias Sentinel.MediaStorage.Cleanup
 
   def process(packet, area, memory, opts \\ []) do
     transact = Keyword.get(opts, :transact, &AreaCaptures.with_zone_lock/3)
@@ -40,7 +41,7 @@ defmodule Sentinel.AreaCaptures.Persistence do
     finish(result, key)
   rescue
     error in Postgrex.Error ->
-      Storage.delete(key)
+      Cleanup.compensate(:area_captures, key)
       {:error, error.__struct__}
 
     error in DBConnection.ConnectionError ->
@@ -180,7 +181,7 @@ defmodule Sentinel.AreaCaptures.Persistence do
   end
 
   defp finish({:error, _} = error, key) do
-    Storage.delete(key)
+    if error != {:error, :integrity_mismatch}, do: Cleanup.compensate(:area_captures, key)
     error
   end
 end

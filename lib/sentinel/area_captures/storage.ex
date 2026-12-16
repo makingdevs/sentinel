@@ -26,37 +26,39 @@ defmodule Sentinel.AreaCaptures.Storage do
 
   def path(_), do: {:error, :unsafe_snapshot_path}
 
-  def write(key, jpeg) when is_binary(jpeg) and byte_size(jpeg) in 1..8_388_608 do
-    with {:ok, target} <- path(key),
-         :ok <- File.mkdir_p(root()),
-         :ok <- File.chmod(root(), 0o700) do
-      temporary = target <> "." <> Base.encode16(:crypto.strong_rand_bytes(12)) <> ".tmp"
-
-      result =
-        with :ok <- File.write(temporary, jpeg, [:binary, :exclusive]),
-             :ok <- File.chmod(temporary, 0o600),
-             :ok <- File.rename(temporary, target) do
-          :ok
-        end
-
-      File.rm(temporary)
-      result
+  def write(key, jpeg) do
+    with :ok <- validate_backend_path(key) do
+      Sentinel.MediaStorage.write(:area_captures, key, jpeg)
     end
   end
 
-  def write(_, _), do: {:error, :oversized}
+  def read(key) do
+    with :ok <- validate_backend_path(key) do
+      Sentinel.MediaStorage.read(:area_captures, key)
+    end
+  end
+
+  def delete(key) do
+    with :ok <- validate_backend_path(key) do
+      Sentinel.MediaStorage.delete(:area_captures, key)
+    end
+  end
+
+  defp validate_backend_path(key) do
+    case Sentinel.MediaStorage.backend() do
+      :local ->
+        case path(key) do
+          {:ok, _} -> :ok
+          error -> error
+        end
+
+      :s3 ->
+        Sentinel.MediaStorage.validate_key(:area_captures, key)
+    end
+  end
 
   defp overlaps?(a, b),
     do: a == b or String.starts_with?(a, b <> "/") or String.starts_with?(b, a <> "/")
-
-  def delete(key) do
-    with {:ok, path} <- path(key) do
-      case File.rm(path) do
-        {:error, :enoent} -> :ok
-        result -> result
-      end
-    end
-  end
 
   defp no_symlinks(path) do
     case File.lstat(path) do

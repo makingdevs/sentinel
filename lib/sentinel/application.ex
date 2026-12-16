@@ -28,6 +28,11 @@ defmodule Sentinel.Application do
       SentinelWeb.Endpoint
     ]
 
+    children =
+      if Application.get_env(:sentinel, :media_cleanup_enabled, true),
+        do: List.insert_at(children, 2, Sentinel.MediaStorage.CleanupWorker),
+        else: children
+
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: Sentinel.Supervisor]

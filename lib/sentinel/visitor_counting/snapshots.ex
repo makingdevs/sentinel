@@ -25,30 +25,34 @@ defmodule Sentinel.VisitorCounting.Snapshots do
 
   def path(_), do: {:error, :unsafe_snapshot_path}
 
-  def write(key, jpeg) when is_binary(jpeg) do
-    with {:ok, target} <- path(key),
-         :ok <- File.mkdir_p(root()),
-         :ok <- File.chmod(root(), 0o700) do
-      temporary = target <> "." <> Base.encode16(:crypto.strong_rand_bytes(12)) <> ".tmp"
+  def write(key, jpeg) do
+    with :ok <- validate_backend_path(key) do
+      Sentinel.MediaStorage.write(:visitor_snapshots, key, jpeg)
+    end
+  end
 
-      result =
-        with :ok <- File.write(temporary, jpeg, [:binary, :exclusive]),
-             :ok <- File.chmod(temporary, 0o600),
-             :ok <- File.rename(temporary, target) do
-          :ok
-        end
-
-      File.rm(temporary)
-      result
+  def read(key) do
+    with :ok <- validate_backend_path(key) do
+      Sentinel.MediaStorage.read(:visitor_snapshots, key)
     end
   end
 
   def delete(key) do
-    with {:ok, path} <- path(key) do
-      case File.rm(path) do
-        {:error, :enoent} -> :ok
-        result -> result
-      end
+    with :ok <- validate_backend_path(key) do
+      Sentinel.MediaStorage.delete(:visitor_snapshots, key)
+    end
+  end
+
+  defp validate_backend_path(key) do
+    case Sentinel.MediaStorage.backend() do
+      :local ->
+        case path(key) do
+          {:ok, _} -> :ok
+          error -> error
+        end
+
+      :s3 ->
+        Sentinel.MediaStorage.validate_key(:visitor_snapshots, key)
     end
   end
 

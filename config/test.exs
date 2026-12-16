@@ -1,6 +1,8 @@
 import Config
 
 config :sentinel, :operational_coverage_enabled, false
+config :sentinel, :media_cleanup_enabled, false
+config :sentinel, :media_pause_root, Path.expand("../tmp/test-media-storage-control", __DIR__)
 
 config :sentinel, :visitor_counting, start_manager: false
 config :sentinel, :area_captures, start_manager: false
@@ -16,6 +18,7 @@ config :sentinel, Sentinel.Repo,
   hostname: "localhost",
   database: "sentinel_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
+  ownership_timeout: 300_000,
   # Concurrent callers share one sandbox connection; allow their short queries
   # to queue on busy development hosts instead of testing pool load shedding.
   queue_target: 1_000,
