@@ -94,7 +94,17 @@ defmodule Sentinel.VisitorCounting.Manager do
   end
 
   defp reconcile(state) do
-    rules = VisitorCounting.enabled_rules()
+    pause = Sentinel.MediaStorage.Pause.current()
+
+    if pause,
+      do:
+        Sentinel.MediaStorage.Pause.begin(
+          :visitor_snapshots,
+          pause,
+          Sentinel.VisitorCounting.Writer.stats()
+        )
+
+    rules = if pause, do: [], else: VisitorCounting.enabled_rules()
     wanted = Map.new(rules, &{&1.camera_id, &1})
 
     children =
@@ -142,6 +152,14 @@ defmodule Sentinel.VisitorCounting.Manager do
             end
         end
       end)
+
+    if pause,
+      do:
+        Sentinel.MediaStorage.Pause.acknowledge(
+          :visitor_snapshots,
+          pause,
+          Sentinel.VisitorCounting.Writer.stats()
+        )
 
     %{state | children: children, capacity: capacity}
   rescue

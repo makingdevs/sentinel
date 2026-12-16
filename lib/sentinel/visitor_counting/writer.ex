@@ -50,6 +50,22 @@ defmodule Sentinel.VisitorCounting.Writer do
       {:error, :unavailable}
   end
 
+  def stats do
+    :ets.foldl(
+      fn
+        {{:metric, _, metric}, value}, acc when metric in [:saved, :dropped, :failures] ->
+          Map.update!(acc, metric, &(&1 + value))
+
+        _, acc ->
+          acc
+      end,
+      stats(nil),
+      @table
+    )
+  rescue
+    ArgumentError -> %{saved: 0, dropped: 0, failures: 0, queued: 0, capacity: 0}
+  end
+
   def stats(camera_id) do
     measurements =
       Map.new([:saved, :dropped, :failures], fn key ->

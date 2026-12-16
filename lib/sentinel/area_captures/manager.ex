@@ -97,7 +97,17 @@ defmodule Sentinel.AreaCaptures.Manager do
   def handle_info(_, state), do: {:noreply, state}
 
   defp reconcile(state) do
-    rules = DetectionZones.capture_sets()
+    pause = Sentinel.MediaStorage.Pause.current()
+
+    if pause,
+      do:
+        Sentinel.MediaStorage.Pause.begin(
+          :area_captures,
+          pause,
+          Sentinel.AreaCaptures.Writer.stats()
+        )
+
+    rules = if pause, do: [], else: DetectionZones.capture_sets()
     wanted = Map.new(rules, &{&1.camera_id, &1})
 
     children =
@@ -145,6 +155,14 @@ defmodule Sentinel.AreaCaptures.Manager do
             end
         end
       end)
+
+    if pause,
+      do:
+        Sentinel.MediaStorage.Pause.acknowledge(
+          :area_captures,
+          pause,
+          Sentinel.AreaCaptures.Writer.stats()
+        )
 
     %{state | children: children, capacity: capacity}
   rescue

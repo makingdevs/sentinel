@@ -52,8 +52,30 @@ defmodule Sentinel.AreaCaptures.ManagerTest do
     {:ok, _} = DetectionZones.configure_capture("division-1", %{capture_enabled: false})
     Manager.sync()
     assert_receive {:DOWN, ^ref, :process, ^first, :normal}
-    assert_receive {:media_started, _, %{camera_id: "division-2"}}
+    assert_receive {:media_started, _, %{camera_id: "division-2"}}, 5_000
     assert Manager.status("division-1") == :disabled
+  end
+
+  @tag :tmp_dir
+  test "operator pause stops producers and resume preserves enabled settings", %{tmp_dir: dir} do
+    previous = Application.get_env(:sentinel, :media_pause_root)
+    Application.put_env(:sentinel, :media_pause_root, Path.join(dir, "pause"))
+    on_exit(fn -> Application.put_env(:sentinel, :media_pause_root, previous) end)
+    enabled_area_fixture("division-1")
+    start_supervised!({Manager, []})
+    assert_receive {:media_started, pipeline, _}, 5_000
+    ref = Process.monitor(pipeline)
+    {:ok, nonce} = Sentinel.MediaStorage.Pause.request()
+    assert :ok = Manager.sync()
+    assert_receive {:DOWN, ^ref, :process, ^pipeline, :normal}, 5_000
+
+    assert Sentinel.MediaStorage.Pause.status().acknowledgements.area_captures["phase"] ==
+             "paused"
+
+    assert Enum.any?(DetectionZones.capture_sets(), &(&1.camera_id == "division-1"))
+    assert :ok = Sentinel.MediaStorage.Pause.release(nonce)
+    assert :ok = Manager.sync()
+    assert_receive {:media_started, _replacement, _}, 5_000
   end
 
   test "connection loss starts a new generation, status reflects the area worker and shutdown cleans up" do

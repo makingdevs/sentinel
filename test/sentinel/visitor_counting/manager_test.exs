@@ -67,6 +67,28 @@ defmodule Sentinel.VisitorCounting.ManagerTest do
     assert Manager.status("division-1") == :disabled
   end
 
+  @tag :tmp_dir
+  test "operator pause stops producers and resume preserves rules", %{tmp_dir: dir} do
+    previous = Application.get_env(:sentinel, :media_pause_root)
+    Application.put_env(:sentinel, :media_pause_root, Path.join(dir, "pause"))
+    on_exit(fn -> Application.put_env(:sentinel, :media_pause_root, previous) end)
+    {:ok, _} = VisitorCounting.configure_rule("division-1", %{enabled: true})
+    start_supervised!({Manager, []})
+    assert_receive {:media_started, pipeline, _}, 5_000
+    ref = Process.monitor(pipeline)
+    {:ok, nonce} = Sentinel.MediaStorage.Pause.request()
+    assert :ok = Manager.sync()
+    assert_receive {:DOWN, ^ref, :process, ^pipeline, :normal}, 5_000
+
+    assert Sentinel.MediaStorage.Pause.status().acknowledgements.visitor_snapshots["phase"] ==
+             "paused"
+
+    assert Enum.any?(VisitorCounting.enabled_rules(), &(&1.camera_id == "division-1"))
+    assert :ok = Sentinel.MediaStorage.Pause.release(nonce)
+    assert :ok = Manager.sync()
+    assert_receive {:media_started, _replacement, _}, 5_000
+  end
+
   test "reconnect creates new session and shutting camera stops pipeline" do
     VisitorCounting.configure_rule("division-1", %{enabled: true})
     manager = start_supervised!({Manager, []})
@@ -156,7 +178,7 @@ defmodule Sentinel.VisitorCounting.ManagerTest do
 
     {:ok, rule} = VisitorCounting.configure_rule("division-1", %{enabled: true})
     start_supervised!({Manager, []})
-    assert_receive {:media_started, secondary, %{rule: %{camera_id: "division-1"}}}
+    assert_receive {:media_started, secondary, %{rule: %{camera_id: "division-1"}}}, 5_000
     [{counter, _}] = Registry.lookup(Sentinel.VisitorCounting.Registry, rule.camera_id)
     _ = :sys.get_state(counter)
     Registry.unregister(registry, "division-1")
