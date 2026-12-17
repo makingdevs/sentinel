@@ -108,7 +108,7 @@ defmodule Sentinel.Detection.Filter do
       %{engine: state.engine, generation: state.generation}
     )
 
-    zone_results = if fresh?, do: state.zone_results, else: unavailable_zones(state.zones)
+    zone_results = visible_zones(state, fresh?)
 
     metadata =
       buffer.metadata
@@ -127,36 +127,49 @@ defmodule Sentinel.Detection.Filter do
      %{state | status: status}}
   end
 
-  defp capture_continuity(state, fresh?) do
-    epoch =
-      if state.capture_fresh? and not fresh?,
-        do: state.capture_epoch + 1,
-        else: state.capture_epoch
+  defp visible_zones(state, true), do: state.zone_results
+  defp visible_zones(state, false), do: unavailable_zones(state.zones)
 
-    %{state | capture_epoch: epoch, capture_fresh?: fresh?}
-  end
+  defp capture_continuity(%{capture_fresh?: true} = state, false),
+    do: %{state | capture_epoch: state.capture_epoch + 1, capture_fresh?: false}
+
+  defp capture_continuity(state, fresh?), do: %{state | capture_fresh?: fresh?}
 
   defp capture_metadata(%{camera_id: nil}, _fresh?, _areas), do: nil
 
-  defp capture_metadata(state, fresh?, areas) do
-    if Sentinel.AreaCaptures.Source.claim(state.camera_id) do
-      %{
-        camera_id: state.camera_id,
-        source: self(),
-        quality: state.quality,
-        engine: state.engine,
-        generation: state.generation,
-        revision: zone_revision(state.zones),
-        epoch: {state.observation_epoch, state.capture_epoch},
-        observation: if(fresh?, do: {state.result_at, state.result_pts}, else: :unavailable),
-        observed_at: if(fresh?, do: state.result_at, else: System.monotonic_time(:millisecond)),
-        at: DateTime.utc_now(),
-        width: state.format.width,
-        height: state.format.height,
-        areas: areas
-      }
-    end
+  defp capture_metadata(state, fresh?, areas),
+    do:
+      capture_for_source(
+        Sentinel.AreaCaptures.Source.claim(state.camera_id),
+        state,
+        fresh?,
+        areas
+      )
+
+  defp capture_for_source(false, _state, _fresh?, _areas), do: nil
+
+  defp capture_for_source(true, state, fresh?, areas) do
+    %{
+      camera_id: state.camera_id,
+      source: self(),
+      quality: state.quality,
+      engine: state.engine,
+      generation: state.generation,
+      revision: zone_revision(state.zones),
+      epoch: {state.observation_epoch, state.capture_epoch},
+      observation: capture_observation(fresh?, state),
+      observed_at: capture_observed_at(fresh?, state),
+      at: DateTime.utc_now(),
+      width: state.format.width,
+      height: state.format.height,
+      areas: areas
+    }
   end
+
+  defp capture_observation(true, state), do: {state.result_at, state.result_pts}
+  defp capture_observation(false, _state), do: :unavailable
+  defp capture_observed_at(true, state), do: state.result_at
+  defp capture_observed_at(false, _state), do: System.monotonic_time(:millisecond)
 
   defp zone_revision(nil), do: 0
   defp zone_revision(set), do: set.revision
@@ -456,31 +469,46 @@ defmodule Sentinel.Detection.Filter do
   defp record_coverage(state, captured) do
     fresh? = System.monotonic_time(:millisecond) - captured <= Detection.get(:max_box_age_ms, 500)
 
-    if fresh? and state.inflight_at do
-      if state.counting_rule do
-        rule = state.counting_rule
+    record_fresh_coverage(fresh?, state, captured)
+  end
 
-        Sentinel.OperationalReports.Coverage.observe(
-          rule.camera_id,
-          "crossings",
-          rule.revision,
-          {state.generation, state.inflight_epoch},
-          state.inflight_at,
-          captured
-        )
-      end
+  defp record_fresh_coverage(false, _state, _captured), do: nil
+  defp record_fresh_coverage(true, %{inflight_at: at}, _captured) when at in [nil, false], do: nil
 
-      if state.camera_id && state.zones && state.zones.capture_enabled do
-        Sentinel.OperationalReports.Coverage.observe(
-          state.camera_id,
-          "areas",
-          state.zones.revision,
-          {state.generation, state.inflight_epoch},
-          state.inflight_at,
-          captured
-        )
-      end
-    end
+  defp record_fresh_coverage(true, state, captured) do
+    record_crossing_coverage(state.counting_rule, state, captured)
+
+    record_area_coverage(
+      state.camera_id && state.zones && state.zones.capture_enabled,
+      state,
+      captured
+    )
+  end
+
+  defp record_crossing_coverage(rule, _state, _captured) when rule in [nil, false], do: nil
+
+  defp record_crossing_coverage(rule, state, captured) do
+    Sentinel.OperationalReports.Coverage.observe(
+      rule.camera_id,
+      "crossings",
+      rule.revision,
+      {state.generation, state.inflight_epoch},
+      state.inflight_at,
+      captured
+    )
+  end
+
+  defp record_area_coverage(enabled, _state, _captured) when enabled in [nil, false], do: nil
+
+  defp record_area_coverage(_enabled, state, captured) do
+    Sentinel.OperationalReports.Coverage.observe(
+      state.camera_id,
+      "areas",
+      state.zones.revision,
+      {state.generation, state.inflight_epoch},
+      state.inflight_at,
+      captured
+    )
   end
 
   defp counting_frame(nil, _frame), do: nil

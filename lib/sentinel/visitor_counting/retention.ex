@@ -49,51 +49,54 @@ defmodule Sentinel.VisitorCounting.Retention do
         order_by: [asc: e.crossed_at, asc: e.id],
         limit: 100
 
-    cond do
-      Keyword.get(opts, :dry_run, true) ->
-        %{dry_run: true, candidates: Repo.all(query), deleted: 0, file_errors: []}
+    prune_batch(Keyword.get(opts, :dry_run, true), query)
+  rescue
+    error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, error.__struct__}
+  end
 
-      true ->
-        {:ok, {deleted, keys}} =
-          Repo.transaction(fn ->
-            events = Repo.all(from(e in query, lock: "FOR UPDATE SKIP LOCKED"))
-            ids = Enum.map(events, & &1.id)
-            Sentinel.OperationalReports.Archive.preserve!(ids)
+  defp prune_batch(dry_run, query) when dry_run not in [nil, false],
+    do: %{dry_run: true, candidates: Repo.all(query), deleted: 0, file_errors: []}
 
-            deletions =
-              Enum.flat_map(events, fn event ->
-                with {:ok, deletion} <- Cleanup.enqueue(:visitor_snapshots, event.snapshot_key),
-                     {:ok, replicas} <-
-                       Cleanup.enqueue_replicas(:visitor_snapshots, event.snapshot_key) do
-                  [{event.snapshot_key, deletion.id} | replicas]
-                else
-                  {:error, reason} -> Repo.rollback(reason)
-                end
-              end)
+  defp prune_batch(_dry_run, query) do
+    {:ok, {deleted, keys}} =
+      Repo.transaction(fn ->
+        events = Repo.all(from(e in query, lock: "FOR UPDATE SKIP LOCKED"))
+        ids = Enum.map(events, & &1.id)
+        Sentinel.OperationalReports.Archive.preserve!(ids)
 
-            Repo.delete_all(from(e in PassageEvent, where: e.id in ^ids))
-            Cleanup.forget_replicas(:visitor_snapshots, Enum.map(events, & &1.snapshot_key))
-            {length(events), Enum.uniq(deletions)}
-          end)
-
-        case keys do
-          [] -> nil
-          _ -> Phoenix.PubSub.broadcast(Sentinel.PubSub, "visitor_events", :passages_pruned)
-        end
-
-        errors =
-          Enum.flat_map(keys, fn {key, deletion_id} ->
-            case Cleanup.process(deletion_id) do
-              :ok -> []
-              :skipped -> []
-              {:error, reason} -> [{key, reason}]
+        deletions =
+          Enum.flat_map(events, fn event ->
+            with {:ok, deletion} <- Cleanup.enqueue(:visitor_snapshots, event.snapshot_key),
+                 {:ok, replicas} <-
+                   Cleanup.enqueue_replicas(:visitor_snapshots, event.snapshot_key) do
+              [{event.snapshot_key, deletion.id} | replicas]
+            else
+              {:error, reason} -> Repo.rollback(reason)
             end
           end)
 
-        %{dry_run: false, deleted: deleted, file_errors: errors}
+        Repo.delete_all(from(e in PassageEvent, where: e.id in ^ids))
+        Cleanup.forget_replicas(:visitor_snapshots, Enum.map(events, & &1.snapshot_key))
+        {length(events), Enum.uniq(deletions)}
+      end)
+
+    case keys do
+      [] -> nil
+      _ -> Phoenix.PubSub.broadcast(Sentinel.PubSub, "visitor_events", :passages_pruned)
     end
-  rescue
-    error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, error.__struct__}
+
+    errors =
+      Enum.flat_map(keys, &deletion_errors/1)
+
+    %{dry_run: false, deleted: deleted, file_errors: errors}
+  end
+
+  defp deletion_errors({key, deletion_id}) do
+    case Cleanup.process(deletion_id) do
+      :ok -> []
+      :skipped -> []
+      {:error, reason} -> [{key, reason}]
+    end
   end
 
   @doc "Read-only report; includes in-flight files, so never delete from this report without reconciliation."
