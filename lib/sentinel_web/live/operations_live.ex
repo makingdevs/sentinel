@@ -38,22 +38,27 @@ defmodule SentinelWeb.OperationsLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    original_params = params
-    today = Sentinel.LocalTime.today()
+    params
+    |> default_dates(Sentinel.LocalTime.today())
+    |> select_url_params(params, socket)
+  end
 
-    params =
-      if not Map.has_key?(params, "from") and not Map.has_key?(params, "until"),
-        do:
-          Map.merge(params, %{
-            "from" => Date.to_iso8601(Date.beginning_of_month(today)),
-            "until" => Date.to_iso8601(today)
-          }),
-        else: params
+  defp default_dates(%{"from" => _} = params, _today), do: params
+  defp default_dates(%{"until" => _} = params, _today), do: params
 
-    if original_params != params and connected?(socket) do
-      {:noreply, push_patch(socket, to: report_path(params))}
-    else
-      select_params(params, socket)
+  defp default_dates(params, today) do
+    Map.merge(params, %{
+      "from" => Date.to_iso8601(Date.beginning_of_month(today)),
+      "until" => Date.to_iso8601(today)
+    })
+  end
+
+  defp select_url_params(params, params, socket), do: select_params(params, socket)
+
+  defp select_url_params(params, _original, socket) do
+    case connected?(socket) do
+      true -> {:noreply, push_patch(socket, to: report_path(params))}
+      false -> select_params(params, socket)
     end
   end
 
@@ -71,29 +76,21 @@ defmodule SentinelWeb.OperationsLive do
         stale: not is_nil(socket.assigns.report)
       )
 
-    socket =
-      if cs.valid?,
-        do: request(socket),
-        else:
-          assign(socket,
-            error: true,
-            form: to_form(cs, as: :report, action: :validate)
-          )
-
-    {:noreply, socket}
+    {:noreply, select_report(cs, socket)}
   end
+
+  defp select_report(%{valid?: true}, socket), do: request(socket)
+
+  defp select_report(cs, socket),
+    do: assign(socket, error: true, form: to_form(cs, as: :report, action: :validate))
 
   @impl true
   def handle_event("filter", %{"report" => attrs}, socket) do
-    attrs = Map.take(attrs, ~w(from until branch_id camera_id zone_id granularity rank_by))
-
     attrs =
-      if attrs["branch_id"] != Map.get(socket.assigns.params, "branch_id", ""),
-        do: Map.put(attrs, "camera_id", ""),
-        else: attrs
-
-    attrs =
-      if attrs["from"] == attrs["until"], do: Map.put(attrs, "granularity", "hour"), else: attrs
+      attrs
+      |> Map.take(~w(from until branch_id camera_id zone_id granularity rank_by))
+      |> normalize_camera_filter(socket.assigns.params)
+      |> normalize_granularity()
 
     {:noreply, push_patch(socket, to: report_path(attrs))}
   end
@@ -102,32 +99,8 @@ defmodule SentinelWeb.OperationsLive do
     current = Ecto.Changeset.get_field(Filters.changeset(socket.assigns.params), :from)
     beginning = Date.beginning_of_month(current)
 
-    target =
-      if offset == "-1",
-        do: beginning |> Date.add(-1) |> Date.beginning_of_month(),
-        else: beginning |> Date.end_of_month() |> Date.add(1)
-
-    today = Sentinel.LocalTime.today()
-
-    if Date.compare(target, today) == :gt do
-      {:noreply, socket}
-    else
-      ending =
-        if Date.compare(Date.end_of_month(target), today) == :gt,
-          do: today,
-          else: Date.end_of_month(target)
-
-      attrs =
-        socket.assigns.params
-        |> Map.take(~w(branch_id camera_id zone_id rank_by))
-        |> Map.merge(%{
-          "from" => Date.to_iso8601(target),
-          "until" => Date.to_iso8601(ending),
-          "granularity" => "day"
-        })
-
-      {:noreply, push_patch(socket, to: report_path(attrs))}
-    end
+    target = adjacent_month(offset, beginning)
+    select_month(target, Sentinel.LocalTime.today(), socket)
   end
 
   def handle_event("day", %{"day" => day}, socket) do
@@ -141,7 +114,7 @@ defmodule SentinelWeb.OperationsLive do
 
   def handle_event("period", %{"period" => period}, socket) when period in ~w(week month) do
     today = Sentinel.LocalTime.today()
-    first = if period == "week", do: Date.add(today, -6), else: Date.beginning_of_month(today)
+    first = period_start(period, today)
 
     attrs =
       Map.take(socket.assigns.params, ~w(branch_id camera_id zone_id rank_by))
@@ -155,6 +128,51 @@ defmodule SentinelWeb.OperationsLive do
   end
 
   def handle_event("retry", _, socket), do: {:noreply, request(socket)}
+
+  defp normalize_camera_filter(attrs, previous),
+    do: camera_filter(attrs, attrs["branch_id"], Map.get(previous, "branch_id", ""))
+
+  defp camera_filter(attrs, branch, previous) when branch == previous, do: attrs
+  defp camera_filter(attrs, _branch, _previous), do: Map.put(attrs, "camera_id", "")
+
+  defp normalize_granularity(attrs) do
+    case {attrs["from"], attrs["until"]} do
+      {first, last} when first == last -> Map.put(attrs, "granularity", "hour")
+      _ -> attrs
+    end
+  end
+
+  defp adjacent_month("-1", beginning),
+    do: beginning |> Date.add(-1) |> Date.beginning_of_month()
+
+  defp adjacent_month("1", beginning), do: beginning |> Date.end_of_month() |> Date.add(1)
+
+  defp select_month(target, today, socket) do
+    case Date.compare(target, today) do
+      :gt ->
+        {:noreply, socket}
+
+      _ ->
+        last = Date.end_of_month(target)
+        ending = month_ending(Date.compare(last, today), last, today)
+
+        attrs =
+          socket.assigns.params
+          |> Map.take(~w(branch_id camera_id zone_id rank_by))
+          |> Map.merge(%{
+            "from" => Date.to_iso8601(target),
+            "until" => Date.to_iso8601(ending),
+            "granularity" => "day"
+          })
+
+        {:noreply, push_patch(socket, to: report_path(attrs))}
+    end
+  end
+
+  defp month_ending(:gt, _last, today), do: today
+  defp month_ending(_order, last, _today), do: last
+  defp period_start("week", today), do: Date.add(today, -6)
+  defp period_start(_period, today), do: Date.beginning_of_month(today)
 
   defp request(%{assigns: %{valid: false}} = socket), do: socket
   defp request(%{assigns: %{loading: true}} = socket), do: assign(socket, pending: true)
@@ -252,17 +270,17 @@ defmodule SentinelWeb.OperationsLive do
   def handle_async(:report, {:exit, _}, socket) do
     socket = assign(socket, loading: false)
 
-    {:noreply,
-     if(socket.assigns.pending and socket.assigns.valid,
-       do: request(socket),
-       else: assign(socket, error: true)
-     )}
+    {:noreply, retry_failed_report(socket)}
   end
 
   def handle_async(:report, _, socket) do
-    socket = assign(socket, loading: false)
-    {:noreply, if(socket.assigns.valid, do: request(socket), else: socket)}
+    {:noreply, socket |> assign(loading: false) |> request()}
   end
+
+  defp retry_failed_report(%{assigns: %{pending: true, valid: true}} = socket),
+    do: request(socket)
+
+  defp retry_failed_report(socket), do: assign(socket, error: true)
 
   defp report_path(params), do: "/reports/operations?" <> URI.encode_query(params)
 
@@ -284,11 +302,9 @@ defmodule SentinelWeb.OperationsLive do
             id: Date.to_iso8601(date),
             date: date,
             in_range:
-              Date.compare(date, report.from) != :lt and Date.compare(date, report.until) != :gt,
-            crossings: if(activity, do: activity.crossings, else: 0),
-            coverage: if(activity, do: activity.coverage, else: 0.0),
-            quality: if(activity, do: activity.quality, else: "desconocida")
+              Date.compare(date, report.from) != :lt and Date.compare(date, report.until) != :gt
           }
+          |> Map.merge(calendar_activity(activity))
         end)
 
       label =
@@ -304,12 +320,21 @@ defmodule SentinelWeb.OperationsLive do
         offset: Date.day_of_week(first) - 1,
         crossings:
           Enum.reduce(days, 0, fn day, total ->
-            total + if(day.in_range, do: day.crossings, else: 0)
+            total + calendar_crossings(day)
           end),
         days: days
       }
     end)
   end
+
+  defp calendar_activity(activity) when activity in [nil, false],
+    do: %{crossings: 0, coverage: 0.0, quality: "desconocida"}
+
+  defp calendar_activity(activity),
+    do: %{crossings: activity.crossings, coverage: activity.coverage, quality: activity.quality}
+
+  defp calendar_crossings(%{in_range: true, crossings: crossings}), do: crossings
+  defp calendar_crossings(_day), do: 0
 
   defp export_path(data), do: "/reports/operations.csv?" <> URI.encode_query(data.filters)
   defp percent(nil), do: "No disponible"
