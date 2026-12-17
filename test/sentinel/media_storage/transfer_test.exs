@@ -146,4 +146,61 @@ defmodule Sentinel.MediaStorage.TransferTest do
     assert [{_, :ok}] = Sentinel.MediaStorage.Cleanup.drain()
     assert :ets.tab2list(objects) == []
   end
+
+  test "bounded copy reports progress and releases its lock after callback failure", %{
+    options: options,
+    tmp_dir: dir
+  } do
+    local = Keyword.put(options, :backend, :local)
+
+    for _ <- 1..2 do
+      episode = episode_fixture()
+      assert :ok = MediaStorage.write(:area_captures, episode.snapshot_key, "original", local)
+    end
+
+    owner = self()
+    path = Path.join(dir, "bounded.jsonl")
+    progress = fn report -> send(owner, {:progress, report}) end
+
+    assert {:ok, %{verified: 1, bytes: 8}} =
+             Transfer.run(:copy, path, Keyword.merge(options, limit: 1, progress: progress))
+
+    assert_receive {:progress, %{verified: 1, bytes: 8}}
+    refute_received {:progress, _}
+
+    failing_path = Path.join(dir, "callback.jsonl")
+
+    assert_raise RuntimeError, "callback failed", fn ->
+      Transfer.run(
+        :verify,
+        failing_path,
+        Keyword.merge(options, limit: 1, progress: fn _ -> raise "callback failed" end)
+      )
+    end
+
+    lock = "sentinel-media-transfer:" <> Path.expand(failing_path)
+
+    assert {:ok, %{rows: [[false]]}} =
+             Repo.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lock])
+  end
+
+  test "invalid concurrency raises and complete malformed journal entries are rejected", %{
+    options: options,
+    tmp_dir: dir
+  } do
+    for concurrency <- [nil, false, 0, 9, 1.5, "4"] do
+      assert_raise ArgumentError, "concurrency must be 1..8", fn ->
+        Transfer.run(
+          :copy,
+          Path.join(dir, "invalid.jsonl"),
+          Keyword.put(options, :concurrency, concurrency)
+        )
+      end
+    end
+
+    path = Path.join(dir, "manifest.jsonl")
+    assert {:ok, _} = Transfer.run(:copy, path, options)
+    File.write!(path, "{}\n", [:append])
+    assert {:error, :invalid_manifest} = Transfer.run(:copy, path, options)
+  end
 end

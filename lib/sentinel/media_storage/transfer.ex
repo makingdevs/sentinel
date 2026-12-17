@@ -7,7 +7,7 @@ defmodule Sentinel.MediaStorage.Transfer do
     with {:ok, config} <- Sentinel.MediaStorage.S3.configuration(options) do
       header = %{
         "version" => 1,
-        "mode" => if(mode == :reconcile, do: "copy", else: to_string(mode)),
+        "mode" => manifest_mode(mode),
         "bucket" => config[:bucket],
         "region" => config[:region],
         "prefix" => config[:s3_prefix],
@@ -23,9 +23,7 @@ defmodule Sentinel.MediaStorage.Transfer do
             {:ok, %{rows: [[true]]}} ->
               try do
                 Manifest.with_open(path, header, fn journal ->
-                  if mode == :reconcile,
-                    do: reconcile(journal, options),
-                    else: transfer(mode, journal, options)
+                  execute(mode, journal, options)
                 end)
               after
                 Repo.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lock])
@@ -40,10 +38,19 @@ defmodule Sentinel.MediaStorage.Transfer do
     end
   end
 
+  defp manifest_mode(:reconcile), do: "copy"
+  defp manifest_mode(mode), do: to_string(mode)
+
+  defp execute(:reconcile, journal, options), do: reconcile(journal, options)
+  defp execute(mode, journal, options), do: transfer(mode, journal, options)
+
+  defp namespace("area_captures"), do: :area_captures
+  defp namespace(_name), do: :visitor_snapshots
+
   defp reconcile(journal, options) do
     Enum.reduce_while(journal.entries, {:ok, %{tracked: 0}}, fn
       {{name, key}, _entry}, {:ok, report} when name in ["area_captures", "visitor_snapshots"] ->
-        namespace = if name == "area_captures", do: :area_captures, else: :visitor_snapshots
+        namespace = namespace(name)
 
         with :ok <- MediaStorage.validate_key(namespace, key),
              :ok <-
@@ -65,15 +72,8 @@ defmodule Sentinel.MediaStorage.Transfer do
   defp transfer(mode, journal, options) do
     limit = Keyword.get(options, :limit, :infinity)
 
-    references =
-      if limit == :infinity,
-        do: Inventory.references(),
-        else: Enum.take(Inventory.references(), limit)
-
-    concurrency = Keyword.get(options, :concurrency, 4)
-
-    if not is_integer(concurrency) or concurrency not in 1..8,
-      do: raise(ArgumentError, "concurrency must be 1..8")
+    references = references(limit)
+    concurrency = options |> Keyword.get(:concurrency, 4) |> validate_concurrency!()
 
     result =
       references
@@ -131,6 +131,15 @@ defmodule Sentinel.MediaStorage.Transfer do
     end
   end
 
+  defp references(:infinity), do: Inventory.references()
+  defp references(limit), do: Enum.take(Inventory.references(), limit)
+
+  defp validate_concurrency!(concurrency) when is_integer(concurrency) and concurrency in 1..8,
+    do: concurrency
+
+  defp validate_concurrency!(_concurrency),
+    do: raise(ArgumentError, "concurrency must be 1..8")
+
   defp transfer_one(mode, namespace, key, previous, options) do
     with {:ok, body} <- source(mode, namespace, key, options),
          digest = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower),
@@ -155,7 +164,7 @@ defmodule Sentinel.MediaStorage.Transfer do
         )
 
       report = report |> Map.update!(status, &(&1 + 1)) |> Map.update!(:bytes, &(&1 + size))
-      if callback = Keyword.get(options, :progress), do: callback.(report)
+      notify_progress(Keyword.get(options, :progress), report)
       {journal, report, errors}
     else
       {:error, reason} -> finish_result(entry, {:error, reason}, acc, mode, options)
@@ -176,9 +185,12 @@ defmodule Sentinel.MediaStorage.Transfer do
      ]}
   end
 
+  defp notify_progress(callback, _report) when callback in [nil, false], do: nil
+  defp notify_progress(callback, report), do: callback.(report)
+
   defp register_replica(mode, %{"namespace" => name, "key" => key}, options)
        when mode in [:copy, :restore] do
-    namespace = if name == "area_captures", do: :area_captures, else: :visitor_snapshots
+    namespace = namespace(name)
 
     Sentinel.MediaStorage.Cleanup.register_replica(
       namespace,
@@ -203,8 +215,7 @@ defmodule Sentinel.MediaStorage.Transfer do
     do: {:ok, :skipped}
 
   defp copy(mode, namespace, key, body, _previous, options) do
-    backend = if mode == :restore, do: :local, else: :s3
-    target = Keyword.put(options, :backend, backend)
+    target = Keyword.put(options, :backend, target_backend(mode))
 
     case MediaStorage.read(namespace, key, target) do
       {:ok, ^body} ->
@@ -216,13 +227,17 @@ defmodule Sentinel.MediaStorage.Transfer do
       {:error, :enoent} when mode != :verify ->
         with :ok <- MediaStorage.write(namespace, key, body, target),
              {:ok, copied} <- MediaStorage.read(namespace, key, target) do
-          if :crypto.hash(:sha256, copied) == :crypto.hash(:sha256, body),
-            do: {:ok, :verified},
-            else: {:error, :integrity_mismatch}
+          verify_digest(:crypto.hash(:sha256, copied), :crypto.hash(:sha256, body))
         end
 
       error ->
         error
     end
   end
+
+  defp target_backend(:restore), do: :local
+  defp target_backend(_mode), do: :s3
+
+  defp verify_digest(digest, digest), do: {:ok, :verified}
+  defp verify_digest(_copied, _original), do: {:error, :integrity_mismatch}
 end
