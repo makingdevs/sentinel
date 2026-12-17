@@ -68,51 +68,56 @@ defmodule Sentinel.MediaStorage.Inventory do
     with {:ok, _} <- Local.path(namespace, probe, options), {:ok, names} <- File.ls(root) do
       {regular, report} =
         Enum.reduce(names, {[], report}, fn name, {regular, report} ->
-          case File.lstat(Path.join(root, name)) do
-            {:ok, %{type: :symlink}} ->
-              {regular, %{report | unsafe: [{namespace, name, :symlink} | report.unsafe]}}
-
-            {:ok, %{type: :regular}} ->
-              cond do
-                MediaStorage.validate_key(namespace, name) == :ok -> {[name | regular], report}
-                String.ends_with?(name, [".tmp", ".pending"]) -> {regular, report}
-                true -> {regular, %{report | unexpected: [{namespace, name} | report.unexpected]}}
-              end
-
-            {:error, :enoent} ->
-              {regular, report}
-
-            _ ->
-              {regular, %{report | unexpected: [{namespace, name} | report.unexpected]}}
-          end
+          classify_disk_entry(File.lstat(Path.join(root, name)), namespace, name, regular, report)
         end)
 
-      Enum.reduce(Enum.chunk_every(regular, 100), report, fn keys, report ->
-        sql =
-          case namespace do
-            :area_captures ->
-              "SELECT snapshot_key FROM area_capture_episodes WHERE snapshot_key = ANY($1::text[]) UNION SELECT snapshot_key FROM area_capture_images WHERE snapshot_key = ANY($1::text[])"
-
-            :visitor_snapshots ->
-              "SELECT DISTINCT snapshot_key FROM passage_events WHERE snapshot_key = ANY($1::text[])"
-          end
-
-        case Repo.query(sql, [keys]) do
-          {:ok, %{rows: rows}} ->
-            referenced = MapSet.new(rows, &hd/1)
-
-            orphans =
-              keys |> Enum.reject(&MapSet.member?(referenced, &1)) |> Enum.map(&{namespace, &1})
-
-            %{report | orphans: orphans ++ report.orphans}
-
-          {:error, _} ->
-            raise "Unable to reconcile disk references"
-        end
-      end)
+      regular
+      |> Enum.chunk_every(100)
+      |> Enum.reduce(report, &reconcile_keys(namespace, &1, &2))
     else
       {:error, :enoent} -> report
       {:error, reason} -> %{report | unsafe: [{namespace, "root", reason} | report.unsafe]}
+    end
+  end
+
+  defp classify_disk_entry({:ok, %{type: :symlink}}, namespace, name, regular, report),
+    do: {regular, %{report | unsafe: [{namespace, name, :symlink} | report.unsafe]}}
+
+  defp classify_disk_entry({:ok, %{type: :regular}}, namespace, name, regular, report) do
+    cond do
+      MediaStorage.validate_key(namespace, name) == :ok -> {[name | regular], report}
+      String.ends_with?(name, [".tmp", ".pending"]) -> {regular, report}
+      true -> {regular, %{report | unexpected: [{namespace, name} | report.unexpected]}}
+    end
+  end
+
+  defp classify_disk_entry({:error, :enoent}, _namespace, _name, regular, report),
+    do: {regular, report}
+
+  defp classify_disk_entry(_result, namespace, name, regular, report),
+    do: {regular, %{report | unexpected: [{namespace, name} | report.unexpected]}}
+
+  defp reconcile_keys(namespace, keys, report) do
+    sql =
+      case namespace do
+        :area_captures ->
+          "SELECT snapshot_key FROM area_capture_episodes WHERE snapshot_key = ANY($1::text[]) UNION SELECT snapshot_key FROM area_capture_images WHERE snapshot_key = ANY($1::text[])"
+
+        :visitor_snapshots ->
+          "SELECT DISTINCT snapshot_key FROM passage_events WHERE snapshot_key = ANY($1::text[])"
+      end
+
+    case Repo.query(sql, [keys]) do
+      {:ok, %{rows: rows}} ->
+        referenced = MapSet.new(rows, &hd/1)
+
+        orphans =
+          keys |> Enum.reject(&MapSet.member?(referenced, &1)) |> Enum.map(&{namespace, &1})
+
+        %{report | orphans: orphans ++ report.orphans}
+
+      {:error, _} ->
+        raise "Unable to reconcile disk references"
     end
   end
 end

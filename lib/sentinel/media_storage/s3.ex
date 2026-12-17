@@ -17,50 +17,53 @@ defmodule Sentinel.MediaStorage.S3 do
       {"x-amz-checksum-sha256", Base.encode64(:crypto.hash(:sha256, body))}
     ]
 
-    headers = if namespace == :hls, do: headers, else: [{"if-none-match", "*"} | headers]
+    headers = write_headers(namespace, headers)
 
-    case request(:put, namespace, key, [body: body, headers: headers], options) do
-      {:ok, %{status: status}} when status in [200, 201] ->
-        :ok
+    request(:put, namespace, key, [body: body, headers: headers], options)
+    |> write_result(namespace, key, body, options)
+  end
 
-      {:ok, %{status: 412}} ->
-        case read(namespace, key, options) do
-          {:ok, ^body} -> :ok
-          {:ok, _} -> {:error, :integrity_mismatch}
-          error -> error
-        end
+  defp write_headers(:hls, headers), do: headers
+  defp write_headers(_namespace, headers), do: [{"if-none-match", "*"} | headers]
 
-      result ->
-        failure(result)
+  defp write_result({:ok, %{status: status}}, _namespace, _key, _body, _options)
+       when status in [200, 201], do: :ok
+
+  defp write_result({:ok, %{status: 412}}, namespace, key, body, options) do
+    case read(namespace, key, options) do
+      {:ok, ^body} -> :ok
+      {:ok, _} -> {:error, :integrity_mismatch}
+      error -> error
     end
   end
+
+  defp write_result(result, _namespace, _key, _body, _options), do: failure(result)
 
   @impl true
   def read(namespace, key, options) do
-    case request(:get, namespace, key, [], options) do
-      {:ok, %{status: 200, body: body}} ->
-        {:ok, body}
-
-      {:ok, %{status: 404, body: body}} ->
-        if String.contains?(body, "<Code>NoSuchKey</Code>"),
-          do: {:error, :enoent},
-          else: {:error, :unavailable}
-
-      {:ok, %{status: 403}} ->
-        # A prefix-restricted ListBucket grant can make GET return 403 for an
-        # absent key. Confirm absence with a narrowly scoped list, never by
-        # treating a generic permission error as a missing image.
-        case list(namespace, Keyword.merge(options, prefix: key, page_size: 1)) do
-          {:ok, %{objects: []}} -> {:error, :enoent}
-          {:ok, _} -> {:error, :access_denied}
-          {:error, :access_denied} -> {:error, :access_denied}
-          {:error, _} -> {:error, :unavailable}
-        end
-
-      result ->
-        failure(result)
-    end
+    request(:get, namespace, key, [], options) |> read_result(namespace, key, options)
   end
+
+  defp read_result({:ok, %{status: 200, body: body}}, _namespace, _key, _options),
+    do: {:ok, body}
+
+  defp read_result({:ok, %{status: 404, body: body}}, _namespace, _key, _options),
+    do: missing_object(String.contains?(body, "<Code>NoSuchKey</Code>"))
+
+  defp read_result({:ok, %{status: 403}}, namespace, key, options) do
+    # Confirm absence with a scoped listing; a permission error alone is insufficient.
+    list(namespace, Keyword.merge(options, prefix: key, page_size: 1)) |> denied_read()
+  end
+
+  defp read_result(result, _namespace, _key, _options), do: failure(result)
+
+  defp missing_object(true), do: {:error, :enoent}
+  defp missing_object(false), do: {:error, :unavailable}
+
+  defp denied_read({:ok, %{objects: []}}), do: {:error, :enoent}
+  defp denied_read({:ok, _}), do: {:error, :access_denied}
+  defp denied_read({:error, :access_denied}), do: {:error, :access_denied}
+  defp denied_read({:error, _}), do: {:error, :unavailable}
 
   @impl true
   def delete(namespace, key, options) do
@@ -148,12 +151,12 @@ defmodule Sentinel.MediaStorage.S3 do
 
     result =
       with {:ok, config} <- configuration(options), {:ok, credentials} <- credentials(config) do
-        object = if key, do: "/" <> object_prefix(namespace, config) <> key, else: ""
+        object = object_path(key, namespace, config)
 
         url =
           "https://s3.#{Keyword.fetch!(config, :region)}.amazonaws.com/#{Keyword.fetch!(config, :bucket)}#{object}"
 
-        limit = if key, do: MediaStorage.limit(namespace), else: 2_097_152
+        limit = response_limit(key, namespace)
 
         request_options =
           [
@@ -205,24 +208,33 @@ defmodule Sentinel.MediaStorage.S3 do
     result
   end
 
+  defp object_path(key, _namespace, _config) when key in [nil, false], do: ""
+  defp object_path(key, namespace, config), do: "/" <> object_prefix(namespace, config) <> key
+
+  defp response_limit(key, _namespace) when key in [nil, false], do: 2_097_152
+  defp response_limit(_key, namespace), do: MediaStorage.limit(namespace)
+
   defp bounded_body(limit) do
     fn {:data, data}, {request, response} ->
       size = Map.get(response.private, :sentinel_bytes, 0) + byte_size(data)
-
-      if size > limit do
-        {:halt,
-         {request,
-          %{response | body: "", private: Map.put(response.private, :sentinel_oversized, true)}}}
-      else
-        response = %{
-          response
-          | body: [data | List.wrap(response.body)],
-            private: Map.put(response.private, :sentinel_bytes, size)
-        }
-
-        {:cont, {request, response}}
-      end
+      receive_chunk(size, limit, data, request, response)
     end
+  end
+
+  defp receive_chunk(size, limit, _data, request, response) when size > limit do
+    {:halt,
+     {request,
+      %{response | body: "", private: Map.put(response.private, :sentinel_oversized, true)}}}
+  end
+
+  defp receive_chunk(size, _limit, data, request, response) do
+    response = %{
+      response
+      | body: [data | List.wrap(response.body)],
+        private: Map.put(response.private, :sentinel_bytes, size)
+    }
+
+    {:cont, {request, response}}
   end
 
   defp parse_page(body, namespace, prefix, previous) do
@@ -251,7 +263,10 @@ defmodule Sentinel.MediaStorage.S3 do
          ) and
          (not truncated? or (token != "" and token != previous)) do
       {:ok,
-       %{objects: Enum.map(objects, &Map.delete(&1, :scoped?)), cursor: if(truncated?, do: token)}}
+       %{
+         objects: Enum.map(objects, &Map.delete(&1, :scoped?)),
+         cursor: continuation_token(truncated?, token)
+       }}
     else
       {:error, :invalid_listing_response}
     end
@@ -260,6 +275,9 @@ defmodule Sentinel.MediaStorage.S3 do
   catch
     :exit, _ -> {:error, :invalid_listing_response}
   end
+
+  defp continuation_token(true, token), do: token
+  defp continuation_token(false, _token), do: nil
 
   defp failure({:error, _} = error), do: error
   defp failure({:ok, %{status: status}}) when status in [401, 403], do: {:error, :access_denied}

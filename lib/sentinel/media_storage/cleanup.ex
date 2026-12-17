@@ -98,25 +98,25 @@ defmodule Sentinel.MediaStorage.Cleanup do
 
   def compensate(namespace, key) do
     with {:ok, deletion} <- enqueue(namespace, key) do
-      if deletion.id, do: process(deletion.id), else: :ok
+      compensate_deletion(deletion.id)
     end
   rescue
     _error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, :cleanup_unavailable}
   end
 
+  defp compensate_deletion(id) when id in [nil, false], do: :ok
+  defp compensate_deletion(id), do: process(id)
+
   @doc "Only for a confirmed losing writer whose random key differs from the committed key."
   def discard_owned(namespace, key) do
     case MediaStorage.delete(namespace, key) do
-      :ok ->
-        :ok
-
-      {:error, _} ->
-        case enqueue(namespace, key) do
-          {:ok, _} -> :ok
-          error -> error
-        end
+      :ok -> :ok
+      {:error, _} -> enqueue(namespace, key) |> discarded_owned()
     end
   end
+
+  defp discarded_owned({:ok, _}), do: :ok
+  defp discarded_owned(error), do: error
 
   def drain(options \\ []) do
     now = Keyword.get(options, :now, DateTime.utc_now(:second))
@@ -164,36 +164,7 @@ defmodule Sentinel.MediaStorage.Cleanup do
                  lock: "FOR UPDATE SKIP LOCKED"
              )
 
-           case deletion do
-             nil ->
-               {:ok, :skipped}
-
-             deletion ->
-               result = perform(deletion)
-
-               case result do
-                 :ok ->
-                   Repo.delete!(deletion)
-
-                 {:error, reason} ->
-                   attempts = deletion.attempts + 1
-
-                   delay =
-                     if reason == :more_objects,
-                       do: 1,
-                       else: min(3600, trunc(:math.pow(2, min(attempts, 10))))
-
-                   deletion
-                   |> Deletion.changeset(%{
-                     attempts: attempts,
-                     last_error: inspect(reason),
-                     next_attempt_at: DateTime.add(now, delay)
-                   })
-                   |> Repo.update!()
-               end
-
-               {:ok, result}
-           end
+           process_deletion(deletion, now)
          end) do
       {:ok, result} -> result
       {:error, _} -> {:error, :cleanup_unavailable}
@@ -201,6 +172,31 @@ defmodule Sentinel.MediaStorage.Cleanup do
   rescue
     _error in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, :cleanup_unavailable}
   end
+
+  defp process_deletion(nil, _now), do: {:ok, :skipped}
+
+  defp process_deletion(deletion, now) do
+    result = perform(deletion)
+    persist_deletion_result(result, deletion, now)
+    {:ok, result}
+  end
+
+  defp persist_deletion_result(:ok, deletion, _now), do: Repo.delete!(deletion)
+
+  defp persist_deletion_result({:error, reason}, deletion, now) do
+    attempts = deletion.attempts + 1
+
+    deletion
+    |> Deletion.changeset(%{
+      attempts: attempts,
+      last_error: inspect(reason),
+      next_attempt_at: DateTime.add(now, retry_delay(reason, attempts))
+    })
+    |> Repo.update!()
+  end
+
+  defp retry_delay(:more_objects, _attempts), do: 1
+  defp retry_delay(_reason, attempts), do: min(3600, trunc(:math.pow(2, min(attempts, 10))))
 
   def referenced?(:visitor_snapshots, key),
     do:
@@ -243,9 +239,7 @@ defmodule Sentinel.MediaStorage.Cleanup do
   end
 
   defp perform(%{kind: :object} = deletion) do
-    if referenced?(deletion.namespace, deletion.key),
-      do: :ok,
-      else: MediaStorage.delete(deletion.namespace, deletion.key, options(deletion))
+    delete_unreferenced(referenced?(deletion.namespace, deletion.key), deletion)
   end
 
   defp perform(%{kind: :prefix, namespace: :hls, key: prefix} = deletion) do
@@ -262,6 +256,11 @@ defmodule Sentinel.MediaStorage.Cleanup do
       end
     end
   end
+
+  defp delete_unreferenced(true, _deletion), do: :ok
+
+  defp delete_unreferenced(false, deletion),
+    do: MediaStorage.delete(deletion.namespace, deletion.key, options(deletion))
 
   defp target(namespace, options) do
     config = Keyword.merge(MediaStorage.config(), options)

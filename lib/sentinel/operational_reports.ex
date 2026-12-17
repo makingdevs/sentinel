@@ -196,12 +196,7 @@ defmodule Sentinel.OperationalReports do
 
     rows =
       Enum.map(rows, fn row ->
-        key =
-          if granularity == "hour",
-            do:
-              row["local_day"] <>
-                " " <> String.pad_leading(to_string(row["local_hour"]), 2, "0") <> ":00",
-            else: row["local_day"]
+        key = series_key(granularity, row)
 
         Map.put(row, "key", key)
       end)
@@ -322,15 +317,16 @@ defmodule Sentinel.OperationalReports do
 
   defp series(bins, granularity) do
     bins
-    |> Enum.group_by(fn b ->
-      if granularity == "hour",
-        do:
-          b["local_day"] <> " " <> String.pad_leading(to_string(b["local_hour"]), 2, "0") <> ":00",
-        else: b["local_day"]
-    end)
+    |> Enum.group_by(&series_key(granularity, &1))
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, bins} -> Map.put(totals(bins), :key, key) end)
   end
+
+  defp series_key("hour", row),
+    do:
+      row["local_day"] <> " " <> String.pad_leading(to_string(row["local_hour"]), 2, "0") <> ":00"
+
+  defp series_key(_granularity, row), do: row["local_day"]
 
   defp heatmap(bins) do
     if bins |> Enum.map(& &1["local_day"]) |> Enum.uniq() |> length() >= 7 do

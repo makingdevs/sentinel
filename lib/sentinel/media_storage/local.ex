@@ -86,10 +86,12 @@ defmodule Sentinel.MediaStorage.Local do
           end
         end)
 
-      next = if length(keys) > size, do: Enum.at(keys, size - 1)
-      {:ok, %{objects: objects, cursor: next}}
+      {:ok, %{objects: objects, cursor: next_cursor(keys, size)}}
     end
   end
+
+  defp next_cursor(keys, size) when length(keys) > size, do: Enum.at(keys, size - 1)
+  defp next_cursor(_keys, _size), do: nil
 
   def path(namespace, key, options \\ []) do
     root = root(namespace, options)
@@ -152,37 +154,20 @@ defmodule Sentinel.MediaStorage.Local do
 
       _ ->
         parent = Path.dirname(path)
-        if parent == path, do: :ok, else: no_symlinks(parent)
+        check_parent(parent, path)
     end
   end
 
+  defp check_parent(path, path), do: :ok
+  defp check_parent(parent, _path), do: no_symlinks(parent)
+
   defp keys(root, prefix) do
-    case File.ls(Path.join(root, prefix)) do
-      {:ok, names} ->
-        Enum.reduce_while(names, {:ok, []}, fn name, {:ok, acc} ->
-          key = if prefix == "", do: name, else: prefix <> "/" <> name
-
-          case File.lstat(Path.join(root, key)) do
-            {:ok, %{type: :regular}} ->
-              {:cont, {:ok, [key | acc]}}
-
-            {:ok, %{type: :directory}} ->
-              case keys(root, key) do
-                {:ok, children} -> {:cont, {:ok, children ++ acc}}
-                error -> {:halt, error}
-              end
-
-            {:ok, _} ->
-              {:cont, {:ok, acc}}
-
-            {:error, :enoent} ->
-              {:cont, {:ok, acc}}
-
-            error ->
-              {:halt, error}
-          end
-        end)
-
+    with {:ok, names} <- File.ls(Path.join(root, prefix)) do
+      Enum.reduce_while(names, {:ok, []}, fn name, {:ok, acc} ->
+        key = child_key(prefix, name)
+        collect_key(File.lstat(Path.join(root, key)), root, key, acc)
+      end)
+    else
       {:error, :enoent} ->
         {:ok, []}
 
@@ -190,4 +175,21 @@ defmodule Sentinel.MediaStorage.Local do
         error
     end
   end
+
+  defp child_key("", name), do: name
+  defp child_key(prefix, name), do: prefix <> "/" <> name
+
+  defp collect_key({:ok, %{type: :regular}}, _root, key, acc),
+    do: {:cont, {:ok, [key | acc]}}
+
+  defp collect_key({:ok, %{type: :directory}}, root, key, acc) do
+    case keys(root, key) do
+      {:ok, children} -> {:cont, {:ok, children ++ acc}}
+      error -> {:halt, error}
+    end
+  end
+
+  defp collect_key({:ok, _}, _root, _key, acc), do: {:cont, {:ok, acc}}
+  defp collect_key({:error, :enoent}, _root, _key, acc), do: {:cont, {:ok, acc}}
+  defp collect_key(error, _root, _key, _acc), do: {:halt, error}
 end
