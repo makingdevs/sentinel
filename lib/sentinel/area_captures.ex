@@ -78,17 +78,17 @@ defmodule Sentinel.AreaCaptures do
   def insert_episode(attrs), do: %Episode{} |> Episode.changeset(attrs) |> Repo.insert()
 
   def seen(episode, at) do
-    at = if DateTime.compare(at, episode.last_seen_at) == :lt, do: episode.last_seen_at, else: at
+    at = observation_time(at, episode.last_seen_at)
     episode |> Episode.changeset(%{last_seen_at: at}) |> Repo.update()
   end
 
   def close(episode, at) do
-    at = if DateTime.compare(at, episode.last_seen_at) == :lt, do: episode.last_seen_at, else: at
+    at = observation_time(at, episode.last_seen_at)
     episode |> Episode.changeset(%{ended_at: at}) |> Repo.update()
   end
 
   def list_episodes(filters \\ %{}, page \\ 1) do
-    page = if is_integer(page), do: max(1, min(page, 10_000)), else: 1
+    page = normalize_page(page)
 
     filters
     |> query()
@@ -180,7 +180,7 @@ defmodule Sentinel.AreaCaptures do
     do: e |> Map.from_struct() |> Map.merge(%{episode_id: e.id, captured_at: e.started_at})
 
   def list_images(filters \\ %{}, page \\ 1) do
-    page = if is_integer(page), do: max(1, min(page, 10_000)), else: 1
+    page = normalize_page(page)
 
     image_query(filters)
     |> order_by([i], desc: i.captured_at, desc: i.id)
@@ -190,6 +190,15 @@ defmodule Sentinel.AreaCaptures do
   end
 
   def count_images(filters \\ %{}), do: filters |> image_query() |> Repo.aggregate(:count)
+
+  defp normalize_page(page) when is_integer(page), do: max(1, min(page, 10_000))
+  defp normalize_page(_page), do: 1
+
+  defp observation_time(at, last_seen),
+    do: observation_time(DateTime.compare(at, last_seen), at, last_seen)
+
+  defp observation_time(:lt, _at, last_seen), do: last_seen
+  defp observation_time(_order, at, _last_seen), do: at
 
   defp image_query(filters) do
     initial =

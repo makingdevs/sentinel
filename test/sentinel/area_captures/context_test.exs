@@ -3,6 +3,34 @@ defmodule Sentinel.AreaCaptures.ContextTest do
   import Sentinel.AreaCaptureFixtures
   alias Sentinel.AreaCaptures
 
+  test "page bounds and invalid pages preserve the first or last bounded page" do
+    episode = episode_fixture()
+
+    for page <- [nil, "2", 1.5, false, -1, 0, 1] do
+      assert AreaCaptures.list_episodes(%{}, page) == [episode]
+      assert [%{episode_id: id}] = AreaCaptures.list_images(%{}, page)
+      assert id == episode.id
+    end
+
+    for page <- [10_000, 10_001] do
+      assert AreaCaptures.list_episodes(%{}, page) == []
+      assert AreaCaptures.list_images(%{}, page) == []
+    end
+  end
+
+  test "seen and close never move behind the last observation" do
+    episode = episode_fixture()
+    earlier = DateTime.add(episode.last_seen_at, -1)
+    later = DateTime.add(episode.last_seen_at, 1)
+
+    assert {:ok, seen} = AreaCaptures.seen(episode, earlier)
+    assert seen.last_seen_at == episode.last_seen_at
+    assert {:ok, seen} = AreaCaptures.seen(seen, later)
+    assert seen.last_seen_at == later
+    assert {:ok, closed} = AreaCaptures.close(seen, earlier)
+    assert closed.ended_at == later
+  end
+
   test "historical snapshots survive without camera or zone records and paginate" do
     first = episode_fixture()
     for _ <- 1..24, do: episode_fixture()
