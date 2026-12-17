@@ -71,28 +71,21 @@ defmodule Sentinel.Monitoring do
         {camera, save_sources(camera, source_attrs)}
       end)
 
-    case result do
-      {:ok, {camera, changed_qualities}} ->
-        Enum.each(changed_qualities, &stop_streams(id, &1))
-
-        case changed_qualities do
-          [] ->
-            nil
-
-          _ ->
-            Phoenix.PubSub.broadcast(
-              Sentinel.PubSub,
-              "visitor_rules",
-              {:camera_sources_changed, id}
-            )
-        end
-
-        notify_camera({:ok, camera}, id)
-
-      {:error, _} = error ->
-        error
-    end
+    finish_camera_save(result, id)
   end
+
+  defp finish_camera_save({:ok, {camera, changed_qualities}}, id) do
+    Enum.each(changed_qualities, &stop_streams(id, &1))
+    notify_sources(changed_qualities, id)
+    notify_camera({:ok, camera}, id)
+  end
+
+  defp finish_camera_save({:error, _} = error, _id), do: error
+
+  defp notify_sources([], _id), do: nil
+
+  defp notify_sources(_qualities, id),
+    do: Phoenix.PubSub.broadcast(Sentinel.PubSub, "visitor_rules", {:camera_sources_changed, id})
 
   defp camera_for_save(id) when is_binary(id), do: Repo.get(Camera, id)
   defp camera_for_save(_id), do: nil
@@ -119,15 +112,15 @@ defmodule Sentinel.Monitoring do
 
     case Repo.insert_or_update(changeset, log: false) do
       {:ok, _source} ->
-        case Ecto.Changeset.changed?(changeset, :url) do
-          true -> [quality | changed]
-          false -> changed
-        end
+        changed_source(Ecto.Changeset.changed?(changeset, :url), quality, changed)
 
       {:error, changeset} ->
         Repo.rollback(changeset)
     end
   end
+
+  defp changed_source(true, quality, changed), do: [quality | changed]
+  defp changed_source(false, _quality, changed), do: changed
 
   def archive_camera(id) do
     result =
@@ -135,27 +128,22 @@ defmodule Sentinel.Monitoring do
         camera = Repo.get!(Camera, id)
         Repo.update!(Ecto.Changeset.change(camera, archived_at: DateTime.utc_now()))
 
-        case disable_rule(id) do
-          {:ok, _} -> :ok
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
-
-        case Sentinel.DetectionZones.disable_captures(id) do
-          {:ok, _} -> :ok
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
+        disable_rule(id) |> ensure_disabled()
+        Sentinel.DetectionZones.disable_captures(id) |> ensure_disabled()
 
         {:ok, _} = Sentinel.OperationalReports.Catalog.synchronize(id)
         :ok
       end)
 
-    case result do
-      {:ok, _} -> stop_streams(id)
-      {:error, _} -> nil
-    end
-
+    stop_archived_streams(result, id)
     notify_camera(result, id)
   end
+
+  defp ensure_disabled({:ok, _}), do: :ok
+  defp ensure_disabled({:error, changeset}), do: Repo.rollback(changeset)
+
+  defp stop_archived_streams({:ok, _}, id), do: stop_streams(id)
+  defp stop_archived_streams({:error, _}, _id), do: nil
 
   defp disable_rule(id) do
     case Repo.get_by(Sentinel.VisitorCounting.Rule, camera_id: id) do
@@ -207,11 +195,15 @@ defmodule Sentinel.Monitoring do
         order_by: c.id,
         select: %{id: c.id, branch: c.branch, label: c.label, color: c.color}
 
-    query = if opts[:include_archived], do: query, else: where(query, [c], is_nil(c.archived_at))
-    Repo.all(query)
+    query |> filter_archived(opts[:include_archived]) |> Repo.all()
   rescue
     _ in [Postgrex.Error, DBConnection.ConnectionError] -> []
   end
+
+  defp filter_archived(query, include?) when include? in [nil, false],
+    do: where(query, [c], is_nil(c.archived_at))
+
+  defp filter_archived(query, _include?), do: query
 
   def camera_options do
     list_cameras()
@@ -336,20 +328,24 @@ defmodule Sentinel.Monitoring do
         {:ok, pid}
 
       [] ->
-        case DynamicSupervisor.start_child(
-               Sentinel.Monitoring.Supervisor,
-               {Stream,
-                key: key,
-                source_url: url,
-                pipeline_module:
-                  Keyword.get(config(), :pipeline_module, Sentinel.Monitoring.Pipeline)}
-             ) do
-          {:ok, pid} -> {:ok, pid}
-          {:error, {:already_started, pid}} -> {:ok, pid}
-          {:error, _reason} -> {:error, :stream_unavailable}
-        end
+        start_stream(key, url)
     end
   end
+
+  defp start_stream(key, url) do
+    Sentinel.Monitoring.Supervisor
+    |> DynamicSupervisor.start_child(
+      {Stream,
+       key: key,
+       source_url: url,
+       pipeline_module: Keyword.get(config(), :pipeline_module, Sentinel.Monitoring.Pipeline)}
+    )
+    |> stream_started()
+  end
+
+  defp stream_started({:ok, pid}), do: {:ok, pid}
+  defp stream_started({:error, {:already_started, pid}}), do: {:ok, pid}
+  defp stream_started({:error, _reason}), do: {:error, :stream_unavailable}
 
   defp stream_key(id, quality, "off"), do: {id, quality}
   defp stream_key(id, quality, engine), do: {id, quality, engine}
