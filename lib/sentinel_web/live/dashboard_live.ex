@@ -261,86 +261,82 @@ defmodule SentinelWeb.DashboardLive do
 
   @impl true
   def handle_async({:activity, revision}, result, socket) do
-    socket = assign(socket, activity_loading: false)
-
-    socket =
-      if revision == socket.assigns.revision do
-        case result do
-          {:ok, {:ok, data}} ->
-            socket
-            |> assign(
-              summary: Map.drop(data, ["cameras", "crossing_samples", "area_samples"]),
-              activity_error: false,
-              activity_stale: false,
-              options: data["options"]
-            )
-
-          _ ->
-            assign(socket, activity_error: true)
-        end
-      else
-        assign(socket, activity_pending: not is_nil(socket.assigns.filters))
-      end
-
-    {:noreply, if(socket.assigns.activity_pending, do: request(socket, :activity), else: socket)}
+    socket = socket |> assign(activity_loading: false) |> accept_activity(revision, result)
+    {:noreply, continue_pending(socket, :activity)}
   end
 
   def handle_async({:rhythm, revision}, result, socket) do
-    socket = assign(socket, rhythm_loading: false)
-
-    socket =
-      if revision == socket.assigns.revision do
-        case result do
-          {:ok, {:ok, data}} ->
-            area_rhythm_chart = SentinelWeb.OperationsChart.build_areas(data)
-
-            socket
-            |> assign(
-              rhythm: data,
-              rhythm_chart: SentinelWeb.OperationsChart.build(data),
-              area_rhythm_chart: area_rhythm_chart,
-              rhythm_error: false
-            )
-            |> stream(
-              :rhythm_series,
-              Enum.map(data.series, &Map.put(&1, :id, "rhythm-" <> &1.key)),
-              reset: true
-            )
-            |> stream(
-              :area_rhythm_series,
-              SentinelWeb.OperationsChart.area_rows(data),
-              reset: true
-            )
-
-          _ ->
-            assign(socket, rhythm_error: true)
-        end
-      else
-        assign(socket, rhythm_pending: not is_nil(socket.assigns.filters))
-      end
-
-    {:noreply, if(socket.assigns.rhythm_pending, do: request(socket, :rhythm), else: socket)}
+    socket = socket |> assign(rhythm_loading: false) |> accept_rhythm(revision, result)
+    {:noreply, continue_pending(socket, :rhythm)}
   end
 
   def handle_async({:operation, revision}, result, socket) do
-    socket = assign(socket, operation_loading: false)
-
-    socket =
-      if revision != socket.assigns.revision do
-        assign(socket, operation_pending: true)
-      else
-        case result do
-          {:ok, {data, at}} ->
-            assign(socket, operation: data, operation_at: at, operation_error: false)
-
-          _ ->
-            assign(socket, operation_error: true)
-        end
-      end
-
-    {:noreply,
-     if(socket.assigns.operation_pending, do: request(socket, :operation), else: socket)}
+    socket = socket |> assign(operation_loading: false) |> accept_operation(revision, result)
+    {:noreply, continue_pending(socket, :operation)}
   end
+
+  defp accept_activity(%{assigns: %{revision: revision}} = socket, revision, {:ok, {:ok, data}}) do
+    socket
+    |> assign(
+      summary: Map.drop(data, ["cameras", "crossing_samples", "area_samples"]),
+      activity_error: false,
+      activity_stale: false,
+      options: data["options"]
+    )
+  end
+
+  defp accept_activity(%{assigns: %{revision: revision}} = socket, revision, _result),
+    do: assign(socket, activity_error: true)
+
+  defp accept_activity(socket, _revision, _result),
+    do: assign(socket, activity_pending: not is_nil(socket.assigns.filters))
+
+  defp accept_rhythm(%{assigns: %{revision: revision}} = socket, revision, {:ok, {:ok, data}}) do
+    area_rhythm_chart = SentinelWeb.OperationsChart.build_areas(data)
+
+    socket
+    |> assign(
+      rhythm: data,
+      rhythm_chart: SentinelWeb.OperationsChart.build(data),
+      area_rhythm_chart: area_rhythm_chart,
+      rhythm_error: false
+    )
+    |> stream(
+      :rhythm_series,
+      Enum.map(data.series, &Map.put(&1, :id, "rhythm-" <> &1.key)),
+      reset: true
+    )
+    |> stream(
+      :area_rhythm_series,
+      SentinelWeb.OperationsChart.area_rows(data),
+      reset: true
+    )
+  end
+
+  defp accept_rhythm(%{assigns: %{revision: revision}} = socket, revision, _result),
+    do: assign(socket, rhythm_error: true)
+
+  defp accept_rhythm(socket, _revision, _result),
+    do: assign(socket, rhythm_pending: not is_nil(socket.assigns.filters))
+
+  defp accept_operation(%{assigns: %{revision: revision}} = socket, revision, {:ok, {data, at}}),
+    do: assign(socket, operation: data, operation_at: at, operation_error: false)
+
+  defp accept_operation(%{assigns: %{revision: revision}} = socket, revision, _result),
+    do: assign(socket, operation_error: true)
+
+  defp accept_operation(socket, _revision, _result), do: assign(socket, operation_pending: true)
+
+  defp continue_pending(%{assigns: %{activity_pending: true}} = socket, :activity),
+    do: request(socket, :activity)
+
+  defp continue_pending(%{assigns: %{rhythm_pending: true}} = socket, :rhythm),
+    do: request(socket, :rhythm)
+
+  defp continue_pending(%{assigns: %{operation_pending: true}} = socket, :operation),
+    do: request(socket, :operation)
+
+  defp continue_pending(socket, _kind), do: socket
 
   defp timer_key(:activity), do: :activity_timer
   defp timer_key(:operation), do: :operation_timer

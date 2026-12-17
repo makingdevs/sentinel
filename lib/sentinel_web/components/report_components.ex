@@ -301,27 +301,35 @@ defmodule SentinelWeb.ReportComponents do
   defp percent(n), do: "#{Float.round(n * 1.0, 1)}%"
 
   def history_path(data, kind, camera, day \\ nil, zone \\ "") do
-    params = %{
-      from: if(day, do: String.slice(day, 0, 10), else: Date.to_iso8601(data.from)),
-      until: if(day, do: String.slice(day, 0, 10), else: Date.to_iso8601(data.until)),
-      camera_id: camera,
-      operational: true,
-      branch_id: data.filters["branch_id"],
-      as_of: data.as_of
-    }
-
     params =
-      if day && byte_size(day) > 10,
-        do: Map.put(params, :hour, String.slice(day, 11, 2)),
-        else: params
+      data
+      |> history_dates(day)
+      |> Map.merge(%{
+        camera_id: camera,
+        operational: true,
+        branch_id: data.filters["branch_id"],
+        as_of: data.as_of
+      })
+      |> history_hour(day)
+      |> history_kind(kind, zone)
 
-    params =
-      if kind == :areas,
-        do: Map.put(params, :zone_id, zone),
-        else: Map.put(params, :mode, "range")
-
-    if(kind == :areas, do: "/area-captures?", else: "/visitors?") <> URI.encode_query(params)
+    history_base(kind) <> URI.encode_query(params)
   end
+
+  defp history_dates(data, day) when day in [nil, false],
+    do: %{from: Date.to_iso8601(data.from), until: Date.to_iso8601(data.until)}
+
+  defp history_dates(_data, day),
+    do: %{from: String.slice(day, 0, 10), until: String.slice(day, 0, 10)}
+
+  defp history_hour(params, day) when is_binary(day) and byte_size(day) > 10,
+    do: Map.put(params, :hour, String.slice(day, 11, 2))
+
+  defp history_hour(params, _day), do: params
+  defp history_kind(params, :areas, zone), do: Map.put(params, :zone_id, zone)
+  defp history_kind(params, _kind, _zone), do: Map.put(params, :mode, "range")
+  defp history_base(:areas), do: "/area-captures?"
+  defp history_base(_kind), do: "/visitors?"
 
   attr :id, :string, required: true
   attr :title, :string, required: true

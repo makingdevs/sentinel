@@ -53,15 +53,9 @@ defmodule SentinelWeb.AreaCapturesLive do
     case Ecto.Changeset.apply_action(cs, :validate) do
       {:ok, filters} ->
         {selection, notice?} =
-          case Timeline.selection(Filters.query(filters), params["bin"]) do
-            {:ok, selection} -> {selection, false}
-            {:error, _} -> {nil, true}
-          end
+          Timeline.selection(Filters.query(filters), params["bin"]) |> selected_interval()
 
-        url_params = Map.take(params, @keys)
-
-        url_params =
-          if selection, do: Map.put(url_params, "bin", to_string(selection.id)), else: url_params
+        url_params = params |> Map.take(@keys) |> selection_params(selection)
 
         socket =
           assign(socket,
@@ -76,7 +70,7 @@ defmodule SentinelWeb.AreaCapturesLive do
             episode: nil
           )
 
-        {:noreply, if(connected?(socket), do: refresh(socket), else: socket)}
+        {:noreply, refresh_connected(socket)}
 
       {:error, cs} ->
         {:noreply,
@@ -160,12 +154,26 @@ defmodule SentinelWeb.AreaCapturesLive do
   def handle_info(:refresh, socket) do
     socket = assign(socket, :refresh_timer, nil)
 
-    {:noreply,
-     if(socket.assigns.loading?,
-       do: assign(socket, :refresh_pending?, true),
-       else: refresh(socket)
-     )}
+    {:noreply, refresh_or_defer(socket)}
   end
+
+  defp refresh_or_defer(%{assigns: %{loading?: true}} = socket),
+    do: assign(socket, :refresh_pending?, true)
+
+  defp refresh_or_defer(socket), do: refresh(socket)
+
+  defp refresh_connected(socket) do
+    case connected?(socket) do
+      true -> refresh(socket)
+      false -> socket
+    end
+  end
+
+  defp selected_interval({:ok, selection}), do: {selection, false}
+  defp selected_interval({:error, _}), do: {nil, true}
+
+  defp selection_params(params, selection) when selection in [nil, false], do: params
+  defp selection_params(params, selection), do: Map.put(params, "bin", to_string(selection.id))
 
   defp schedule_refresh(%{assigns: %{refresh_timer: nil}} = socket),
     do: assign(socket, :refresh_timer, Process.send_after(self(), :refresh, 1_000))
@@ -180,10 +188,7 @@ defmodule SentinelWeb.AreaCapturesLive do
     id = socket.assigns.selected_id
     selection = socket.assigns.selection
 
-    image_query =
-      if selection,
-        do: Map.merge(query, %{"from" => selection.from, "until" => selection.until}),
-        else: query
+    image_query = selected_images_query(query, selection)
 
     socket
     |> assign(loading?: true, query_error?: false)
@@ -217,10 +222,7 @@ defmodule SentinelWeb.AreaCapturesLive do
     zones = [{"Todas las áreas", ""} | data.options.zones]
     selected_zone = socket.assigns.filters.zone_id
 
-    zones =
-      if selected_zone != "" and not Enum.any?(zones, &(elem(&1, 1) == selected_zone)),
-        do: zones ++ [{selected_zone, selected_zone}],
-        else: zones
+    zones = zone_options(zones, selected_zone)
 
     socket =
       socket
@@ -247,17 +249,32 @@ defmodule SentinelWeb.AreaCapturesLive do
       |> stream(:episodes, data.episodes, reset: true)
       |> stream(:timeline_bins, data.activity.bins, reset: true)
 
-    {:noreply,
-     if(socket.assigns.refresh_pending?,
-       do: socket |> assign(:refresh_pending?, false) |> refresh(),
-       else: socket
-     )}
+    {:noreply, resume_refresh(socket)}
   end
 
   def handle_async(:history, {:exit, {:shutdown, :cancel}}, socket), do: {:noreply, socket}
 
   def handle_async(:history, _, socket),
     do: {:noreply, assign(socket, loading?: false, query_error?: true)}
+
+  defp selected_images_query(query, selection) when selection in [nil, false], do: query
+
+  defp selected_images_query(query, selection),
+    do: Map.merge(query, %{"from" => selection.from, "until" => selection.until})
+
+  defp zone_options(zones, ""), do: zones
+
+  defp zone_options(zones, selected_zone) do
+    case Enum.any?(zones, &(elem(&1, 1) == selected_zone)) do
+      true -> zones
+      false -> zones ++ [{selected_zone, selected_zone}]
+    end
+  end
+
+  defp resume_refresh(%{assigns: %{refresh_pending?: true}} = socket),
+    do: socket |> assign(:refresh_pending?, false) |> refresh()
+
+  defp resume_refresh(socket), do: socket
 
   defp page(value) when is_binary(value) do
     case Integer.parse(value) do

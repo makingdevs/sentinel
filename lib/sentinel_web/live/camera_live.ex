@@ -343,17 +343,7 @@ defmodule SentinelWeb.CameraLive do
         {:ok, saved} ->
           # Advancing only our own revision preserves a polygon draft without
           # allowing it to overwrite a concurrent save from another editor.
-          editor =
-            if not editor.conflict? and editor.base.revision == saved.revision - 1 do
-              %{editor | base: saved}
-            else
-              %{
-                editor
-                | conflict?: true,
-                  message:
-                    "La configuración compartida cambió. Tu borrador se conserva; recarga antes de guardar."
-              }
-            end
+          editor = advance_zone_revision(editor, saved)
 
           {:noreply,
            socket
@@ -493,6 +483,19 @@ defmodule SentinelWeb.CameraLive do
          counting_rule: nil
      })
      |> start_async({:zones, id, token}, fn -> DetectionZones.get_zone_set(id) end)}
+  end
+
+  defp advance_zone_revision(%{conflict?: false, base: %{revision: revision}} = editor, saved)
+       when revision == saved.revision - 1,
+       do: %{editor | base: saved}
+
+  defp advance_zone_revision(editor, _saved) do
+    %{
+      editor
+      | conflict?: true,
+        message:
+          "La configuración compartida cambió. Tu borrador se conserva; recarga antes de guardar."
+    }
   end
 
   defp edit_zones(socket, id, fun) do

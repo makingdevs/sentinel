@@ -163,13 +163,13 @@ defmodule SentinelWeb.VisitorCountingLive do
 
   def handle_event("page", %{"direction" => direction}, socket)
       when direction in ~w(next previous) do
-    delta = if direction == "next", do: 1, else: -1
+    delta = page_delta(direction)
     {:noreply, patch(socket, %{"page" => to_string(page(socket.assigns.page + delta))})}
   end
 
   def handle_event("group_page", %{"direction" => direction}, socket)
       when direction in ~w(next previous) do
-    delta = if direction == "next", do: 1, else: -1
+    delta = page_delta(direction)
 
     {:noreply,
      patch(socket, %{"group_page" => to_string(page(socket.assigns.group_page + delta))})}
@@ -276,18 +276,15 @@ defmodule SentinelWeb.VisitorCountingLive do
     with {:ok, activity} <- Timeline.activity(filters.day, query, group_page),
          {:ok, totals} <- Timeline.totals(filters.day, query) do
       {selection, resolved, notice?} = resolve_selection(filters.day, query, params)
-      image_page = if Map.has_key?(resolved, "page"), do: page, else: 1
+      image_page = selected_image_page(resolved, page)
 
       {:ok, events, more_images?} =
         Timeline.images_page(filters.day, query, selection, image_page)
 
       resolved =
-        if image_page > 1 and events == [], do: Map.delete(resolved, "page"), else: resolved
-
-      resolved =
-        if group_page > 1 and activity.groups == [],
-          do: Map.delete(resolved, "group_page"),
-          else: resolved
+        resolved
+        |> drop_empty_page("page", image_page, events)
+        |> drop_empty_page("group_page", group_page, activity.groups)
 
       %{
         events: events,
@@ -394,31 +391,43 @@ defmodule SentinelWeb.VisitorCountingLive do
         selection_notice?: data.notice? or socket.assigns.selection_notice?
       )
 
-    socket =
-      if socket.assigns.preserve_history? do
-        assign(socket, :preserve_history?, false)
-      else
-        socket
-        |> stream(:events, events, reset: true)
-        |> stream(:groups, activity.groups, reset: true)
-      end
-
-    socket =
-      if data.params != socket.assigns.url_params,
-        do:
-          push_patch(assign(socket, :url_params, data.params),
-            to: history_path(data.params, socket.assigns.event_id),
-            replace: true
-          ),
-        else: socket
-
-    {:noreply, socket}
+    {:noreply,
+     socket
+     |> apply_history_streams(events, activity.groups)
+     |> patch_resolved_params(data.params)}
   end
 
   def handle_async(:history, {:exit, {:shutdown, :cancel}}, socket), do: {:noreply, socket}
 
   def handle_async(:history, _, socket),
     do: {:noreply, assign(socket, loading?: false, query_error?: true)}
+
+  defp page_delta("next"), do: 1
+  defp page_delta("previous"), do: -1
+
+  defp selected_image_page(%{"page" => _}, page), do: page
+  defp selected_image_page(_params, _page), do: 1
+
+  defp drop_empty_page(params, key, page, []) when page > 1, do: Map.delete(params, key)
+  defp drop_empty_page(params, _key, _page, _items), do: params
+
+  defp apply_history_streams(%{assigns: %{preserve_history?: true}} = socket, _events, _groups),
+    do: assign(socket, :preserve_history?, false)
+
+  defp apply_history_streams(socket, events, groups) do
+    socket
+    |> stream(:events, events, reset: true)
+    |> stream(:groups, groups, reset: true)
+  end
+
+  defp patch_resolved_params(%{assigns: %{url_params: params}} = socket, params), do: socket
+
+  defp patch_resolved_params(socket, params) do
+    push_patch(assign(socket, :url_params, params),
+      to: history_path(params, socket.assigns.event_id),
+      replace: true
+    )
+  end
 
   defp safe_event_id(value) when is_binary(value) do
     case Integer.parse(value) do
